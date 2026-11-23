@@ -38,6 +38,9 @@ import { computeSupply, costWeighted, type PoolSupply } from "./supply-model.js"
 import { hasClaudeCodeIdentity } from "./client-identity.js";
 import { FailoverCounters, isFailoverStatus, readCapped, reasonOfStatus, relayResponse, type FailoverOutcome, type FailoverState, type StoredRefusal } from "./failover.js";
 import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, governedWeeklyPace } from "./demand-governor.js";
+
+/** Names one Anthropic seat to send a single request to (quota refresh probe). */
+const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, DAY_MS, HOUR_MS } from "./usage-history.js";
 import { resolveOllamaFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
@@ -2055,7 +2058,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // Reuse the pin resolved by the cross-provider route (same request), so
       // the cursor advances once. Falls back to round-robin when the request
       // carried no session header or the pinned account went unusable.
-      const pinnedAccount = pinnedAnthropicAccount(pool, req._ccSessionTarget, req._ccAnthropicModel);
+      // Probe: a request naming one seat is sent to that seat and nowhere
+      // else, so its quota headers refresh without spending another seat.
+      const probeId = req.headers[PROBE_ACCOUNT_HEADER];
+      const probeAccount = typeof probeId === "string" ? pool.getById(probeId) : undefined;
+      if (typeof probeId === "string" && !probeAccount) {
+        res.status(404).json({ type: "error", error: { type: "not_found_error", message: `no Anthropic account ${probeId}` } });
+        return;
+      }
+      const pinnedAccount = probeAccount ?? pinnedAnthropicAccount(pool, req._ccSessionTarget, req._ccAnthropicModel);
       if (pinnedAccount) {
         pinnedAccount.requestCount++;
         pinnedAccount.lastUsed = Date.now();
