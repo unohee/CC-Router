@@ -1687,8 +1687,13 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
             ? "relayed, account not cooled (request lacks Claude Code identity)"
             : `cooldown ${retryAfter}s`;
           pendingLog.type = "error";
-          pendingLog.details = `${reason} — ${outcome}${relayNote}`;
-          logError(account.id, 429, `${reason} — ${outcome}${relayNote}`);
+          // Diagnostic: the upstream quota view this 429 was judged on, so a
+          // refused seat shows whether a window still reads full and when it resets.
+          const upstreamView = rl
+            ? ` [upstream status=${rl.status} claim=${rl.claim || "-"} 5h=${rl.fiveHourUtil}@${rl.fiveHourReset} 7d=${rl.sevenDayUtil}@${rl.sevenDayReset}]`
+            : " [upstream: no quota headers]";
+          pendingLog.details = `${reason} — ${outcome}${relayNote}${upstreamView}`;
+          logError(account.id, 429, `${reason} — ${outcome}${relayNote}${upstreamView}`);
 
         } else if (status === 529) {
           // Anthropic service overloaded — short cooldown on this account.
