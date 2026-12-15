@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  decideOllamaFallback, resolveOllamaFallbackConfig, resolveOllamaSpillConfig, ollamaEffortFor, ollamaKeyRequired, ollamaModelFor, readOllamaApiKey,
+  decideOllamaFallback, resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOllamaSpillConfig, ollamaEffortFor, ollamaKeyRequired, ollamaModelFor, readOllamaApiKey,
   type OllamaDecisionInput,
 } from "../providers/ollama/fallback-policy.js";
 
@@ -182,5 +182,33 @@ describe("spill: answering from Ollama before the pool is empty", () => {
       .toMatchObject({ use: true });
     expect(decideOllamaFallback(spillInput({ anthropicAvailable: () => false, poolWaitSeconds: () => 7200 })))
       .not.toHaveProperty("spill");
+  });
+});
+
+describe("OpenGateway fallback config", () => {
+  const og = resolveOpenGatewayFallbackConfig({
+    enabled: true,
+    model: "deepseek/deepseek-v4.1-flash-ultrafast",
+    tierMap: { frontier: "amazon/ergo-1.0-ultrafast" },
+  })!;
+
+  it("applies OpenGateway defaults and requires a key", () => {
+    expect(og.baseUrl).toBe("https://apis.opengateway.ai");
+    expect(og.apiKeyEnv).toBe("OPENGATEWAY_API_KEY");
+    expect(og.minWaitSeconds).toBe(0);
+    expect(og.keyRequired).toBe(true);
+  });
+
+  it("answers fable/mythos with ergo and every other request with deepseek", () => {
+    expect(ollamaModelFor("claude-fable-5-2", og)).toBe("amazon/ergo-1.0-ultrafast");
+    expect(ollamaModelFor("claude-mythos-5-2", og)).toBe("amazon/ergo-1.0-ultrafast");
+    for (const m of ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "unknown-model"]) {
+      expect(ollamaModelFor(m, og)).toBe("deepseek/deepseek-v4.1-flash-ultrafast");
+    }
+  });
+
+  it("is null unless enabled, and Ollama frontier still counts as opus", () => {
+    expect(resolveOpenGatewayFallbackConfig({ enabled: false, model: "x" })).toBeNull();
+    expect(ollamaModelFor("claude-fable-5-2", { model: "m", tierMap: { opus: "o" } })).toBe("o");
   });
 });

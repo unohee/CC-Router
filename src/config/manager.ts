@@ -243,7 +243,7 @@ export interface OllamaFallbackConfig {
   minWaitSeconds?: number;
   /** Upstream model used when the request's Claude tier is not in `tierMap`. */
   model: string;
-  tierMap?: { opus?: string; sonnet?: string; haiku?: string };
+  tierMap?: { frontier?: string; opus?: string; sonnet?: string; haiku?: string };
   /** Reasoning effort per Claude tier, applied to the Ollama request. "off"
    *  disables thinking; a level turns thinking on and passes the level as
    *  output_config.effort. Unset tiers keep the client's own thinking settings. */
@@ -312,6 +312,10 @@ export interface ProxyConfig {
    *  minWaitSeconds 900, contextTokens 1048576 (compared against the bytes/2
    *  estimate, which runs about twice the real token count). */
   ollamaFallback?: OllamaFallbackConfig;
+  /** OpenGateway (Anthropic-compatible /v1/messages) as a fallback when every
+   *  Claude seat is blocked. Same shape as ollamaFallback; tried before it.
+   *  `tierMap.frontier` answers Fable/Mythos-class requests. */
+  opengatewayFallback?: OllamaFallbackConfig;
   /** Router-defined cap on the Codex 5h quota window (providers/openai/five-hour-budget.ts). Opt-in. */
   codexFiveHourBudget?: CodexFiveHourBudgetConfig;
   /** How an upstream 429 reaches the client. "retryable" (default) withholds the

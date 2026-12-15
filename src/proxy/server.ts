@@ -38,9 +38,13 @@ import { computeSupply, costWeighted, type PoolSupply } from "./supply-model.js"
 import { hasClaudeCodeIdentity } from "./client-identity.js";
 import { FailoverCounters, isFailoverStatus, readCapped, reasonOfStatus, relayResponse, type FailoverOutcome, type FailoverState, type StoredRefusal } from "./failover.js";
 import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, governedWeeklyPace } from "./demand-governor.js";
+
+/** Names one Anthropic seat to send a single request to (quota refresh probe). */
+const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, DAY_MS, HOUR_MS } from "./usage-history.js";
-import { resolveOllamaFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { createOpenGatewayCreditsMonitor } from "../providers/opengateway/credits.js";
 import { createOllamaQuotaMonitor } from "../providers/ollama/cloud-quota.js";
 import { OllamaDailyBudget, budgetBalanceOf, resolveOllamaDailyBudgetConfig } from "../providers/ollama/daily-budget.js";
 
@@ -431,6 +435,32 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   const latestBalance = () => budgetBalanceOf(ollamaQuota?.snapshot());
   /** Latest budget verdict as health wants it. */
   const budgetSnapshot = () => ollamaBudget?.verdict(latestBalance()) ?? null;
+
+  // OpenGateway fallback — opt-in, null unless enabled. Tried before Ollama.
+  const opengatewayConfig = resolveOpenGatewayFallbackConfig(initialConfig.opengatewayFallback);
+  if (opengatewayConfig) {
+    if (!opengatewayConfig.model && !opengatewayConfig.tierMap.opus) {
+      console.warn(chalk.yellow("⚠ OpenGateway fallback is enabled but no model is set — it will stay inactive."));
+    } else if (opengatewayConfig.keyRequired && !readOllamaApiKey(opengatewayConfig)) {
+      console.warn(chalk.yellow(`⚠ OpenGateway fallback: ${opengatewayConfig.apiKeyEnv} is not set — it will stay inactive.`));
+    } else {
+      console.log(chalk.gray(`  OpenGateway fallback: ${opengatewayConfig.model} (frontier → ${opengatewayConfig.tierMap.frontier ?? opengatewayConfig.model}) via ${opengatewayConfig.baseUrl} when every account is blocked`));
+    }
+  }
+  const opengatewayCredits = opengatewayConfig
+    ? createOpenGatewayCreditsMonitor({
+        baseUrl: opengatewayConfig.baseUrl,
+        apiKey: () => readOllamaApiKey(opengatewayConfig),
+      })
+    : null;
+  const opengatewayStatus = {
+    serving: false,
+    lastServedAt: null as number | null,
+    requests: 0,
+    errors: 0,
+    lastSkipReason: null as string | null,
+    lastSkipAt: null as number | null,
+  };
 
   /** What /cc-router/health reports about the Ollama fallback. `serving` is
    *  true from an Ollama answer until the next successful Anthropic one. */
@@ -965,6 +995,23 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // buffer for the window, not the 50 rows above, which a busy pool fills in
       // under a minute.
       severity: computeSeverity(accountViews, stats.getLogsSince(Date.now() - BURST_WINDOW_MS), Date.now()),
+      opengatewayFallback: opengatewayConfig
+        ? {
+          model: opengatewayConfig.model || null,
+          tierMap: opengatewayConfig.tierMap,
+          baseUrl: opengatewayConfig.baseUrl,
+          minWaitSeconds: opengatewayConfig.minWaitSeconds,
+          keyPresent: Boolean(readOllamaApiKey(opengatewayConfig)),
+          credits: opengatewayCredits?.snapshot() ?? null,
+          ...ollamaReadiness(opengatewayConfig),
+          serving: opengatewayStatus.serving,
+          lastServedAt: opengatewayStatus.lastServedAt,
+          requests: opengatewayStatus.requests,
+          errors: opengatewayStatus.errors,
+          lastSkipReason: opengatewayStatus.lastSkipReason,
+          lastSkipAt: opengatewayStatus.lastSkipAt,
+        }
+        : null,
       ollamaFallback: ollamaConfig
         ? {
           enabled: true,
@@ -1419,6 +1466,44 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         ...activity,
       });
     },
+    ...(opengatewayConfig ? {
+      opengatewayFallback: {
+        config: opengatewayConfig,
+        poolWaitSeconds: (model?: string) => pool.secondsUntilAvailable(model),
+        apiKey: () => readOllamaApiKey(opengatewayConfig),
+        timeoutMs: proxyRequestTimeoutMs,
+      },
+    } : {}),
+    onOpenGatewaySkip: (reason) => {
+      opengatewayStatus.lastSkipReason = reason;
+      opengatewayStatus.lastSkipAt = Date.now();
+    },
+    onOpenGatewayFallback: ({ upstreamModel, poolWaitSeconds, usage, failedAfterStart, clientClosed, ...activity }) => {
+      opengatewayStatus.serving = true;
+      opengatewayStatus.requests++;
+      opengatewayStatus.lastServedAt = Date.now();
+      console.log(chalk.magenta(`⇄ OPENGATEWAY → ${upstreamModel}`) + chalk.gray(` (Anthropic blocked for ${poolWaitSeconds}s)`));
+      if (usage) {
+        stats.totalInputTokens += usage.input_tokens;
+        stats.totalOutputTokens += usage.output_tokens;
+        stats.totalCacheReadTokens += usage.cache_read_input_tokens ?? 0;
+      }
+      if (failedAfterStart) {
+        stats.totalErrors++;
+        opengatewayStatus.errors++;
+      }
+      const msg = `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by OpenGateway (${upstreamModel})`;
+      stats.addLog({
+        ts: Date.now(), accountId: "opengateway", model: upstreamModel,
+        type: failedAfterStart ? "error" : "route",
+        details: failedAfterStart ? `${msg} — upstream failed mid-response`
+          : clientClosed ? `${msg} — client disconnected` : msg,
+        inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens,
+        cacheReadTokens: usage?.cache_read_input_tokens,
+        ...(clientClosed ? { clientClosed: true } : {}),
+        ...activity,
+      });
+    },
     ...(ollamaConfig ? {
       ollamaFallback: {
         config: ollamaConfig,
@@ -1588,6 +1673,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         if (status < 400) resetBare429Streak(account);
 
         // The first Anthropic answer after a stretch on Ollama closes it.
+        if (status < 400 && opengatewayStatus.serving) opengatewayStatus.serving = false;
         if (status < 400 && ollamaStatus.serving) {
           ollamaStatus.serving = false;
           logOllamaTransition("anthropic", `${account.id} answered`);
@@ -1684,8 +1770,13 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
             ? "relayed, account not cooled (request lacks Claude Code identity)"
             : `cooldown ${retryAfter}s`;
           pendingLog.type = "error";
-          pendingLog.details = `${reason} — ${outcome}${relayNote}`;
-          logError(account.id, 429, `${reason} — ${outcome}${relayNote}`);
+          // Diagnostic: the upstream quota view this 429 was judged on, so a
+          // refused seat shows whether a window still reads full and when it resets.
+          const upstreamView = rl
+            ? ` [upstream status=${rl.status} claim=${rl.claim || "-"} 5h=${rl.fiveHourUtil}@${rl.fiveHourReset} 7d=${rl.sevenDayUtil}@${rl.sevenDayReset}]`
+            : " [upstream: no quota headers]";
+          pendingLog.details = `${reason} — ${outcome}${relayNote}${upstreamView}`;
+          logError(account.id, 429, `${reason} — ${outcome}${relayNote}${upstreamView}`);
 
         } else if (status === 529) {
           // Anthropic service overloaded — short cooldown on this account.
@@ -2055,7 +2146,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // Reuse the pin resolved by the cross-provider route (same request), so
       // the cursor advances once. Falls back to round-robin when the request
       // carried no session header or the pinned account went unusable.
-      const pinnedAccount = pinnedAnthropicAccount(pool, req._ccSessionTarget, req._ccAnthropicModel);
+      // Probe: a request naming one seat is sent to that seat and nowhere
+      // else, so its quota headers refresh without spending another seat.
+      const probeId = req.headers[PROBE_ACCOUNT_HEADER];
+      const probeAccount = typeof probeId === "string" ? pool.getById(probeId) : undefined;
+      if (typeof probeId === "string" && !probeAccount) {
+        res.status(404).json({ type: "error", error: { type: "not_found_error", message: `no Anthropic account ${probeId}` } });
+        return;
+      }
+      const pinnedAccount = probeAccount ?? pinnedAnthropicAccount(pool, req._ccSessionTarget, req._ccAnthropicModel);
       if (pinnedAccount) {
         pinnedAccount.requestCount++;
         pinnedAccount.lastUsed = Date.now();

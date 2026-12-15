@@ -32,7 +32,7 @@ export interface ResolvedOllamaFallbackConfig {
   minWaitSeconds: number;
   /** Empty when unset; the decision then answers "no-model". */
   model: string;
-  tierMap: { opus?: string; sonnet?: string; haiku?: string };
+  tierMap: { frontier?: string; opus?: string; sonnet?: string; haiku?: string };
   /** Effort per tier; unset tiers leave the client's thinking settings alone. */
   tierEffort: { opus?: OllamaEffort; sonnet?: OllamaEffort; haiku?: OllamaEffort };
   contextTokens: number;
@@ -95,7 +95,8 @@ function cleanNumber(value: unknown, fallback: number, min: number): number {
 export function ollamaKeyRequired(baseUrl: string): boolean {
   try {
     const host = new URL(baseUrl).hostname.toLowerCase();
-    return host === "ollama.com" || host.endsWith(".ollama.com");
+    return host === "ollama.com" || host.endsWith(".ollama.com")
+      || host === "opengateway.ai" || host.endsWith(".opengateway.ai");
   } catch {
     return false;
   }
@@ -119,6 +120,7 @@ export function resolveOllamaFallbackConfig(
     minWaitSeconds: cleanNumber(raw.minWaitSeconds, OLLAMA_DEFAULT_MIN_WAIT_SECONDS, 0),
     model: cleanString(raw.model) ?? "",
     tierMap: {
+      frontier: cleanString(tierMap.frontier),
       opus: cleanString(tierMap.opus),
       sonnet: cleanString(tierMap.sonnet),
       haiku: cleanString(tierMap.haiku),
@@ -134,6 +136,27 @@ export function resolveOllamaFallbackConfig(
     dailyBudget: raw.dailyBudget,
     spill: resolveOllamaSpillConfig(raw.spill),
   };
+}
+
+export const OPENGATEWAY_DEFAULT_BASE_URL = "https://apis.opengateway.ai";
+export const OPENGATEWAY_DEFAULT_API_KEY_ENV = "OPENGATEWAY_API_KEY";
+
+/**
+ * OpenGateway speaks the Anthropic Messages API (/v1/messages, Bearer key), so
+ * it reuses the Ollama fallback's policy and transport with different defaults.
+ * Unlike Ollama it defaults to falling back as soon as the pool is blocked.
+ */
+export function resolveOpenGatewayFallbackConfig(
+  raw: OllamaFallbackConfig | undefined,
+): ResolvedOllamaFallbackConfig | null {
+  if (!raw || raw.enabled !== true) return null;
+  return resolveOllamaFallbackConfig({
+    ...raw,
+    baseUrl: raw.baseUrl ?? OPENGATEWAY_DEFAULT_BASE_URL,
+    apiKeyEnv: raw.apiKeyEnv ?? OPENGATEWAY_DEFAULT_API_KEY_ENV,
+    minWaitSeconds: raw.minWaitSeconds ?? 0,
+    contextTokens: raw.contextTokens ?? 1_048_576,
+  });
 }
 
 /** The key as the environment holds it right now; never cached or stored. */
@@ -170,7 +193,9 @@ export function ollamaModelFor(
   matched: TierModels = {},
 ): string {
   const classified = claudeTierOf(claudeModel);
-  // Frontier is a Codex distinction; preserve Ollama's existing top-tier policy.
+  // An explicit frontier mapping wins; otherwise frontier keeps Ollama's
+  // existing policy of counting as opus.
+  if (classified === "frontier" && config.tierMap.frontier) return config.tierMap.frontier;
   const tier = classified === "frontier" ? "opus" : classified;
   return (tier ? config.tierMap[tier] ?? matched[tier] : undefined) ?? config.model;
 }

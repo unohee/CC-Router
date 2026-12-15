@@ -179,6 +179,12 @@ export interface MessagesCrossProviderRouteOptions {
   /** Fired when Ollama was considered for a blocked pool but not used, or
    *  failed before answering. Not fired while Anthropic can serve. */
   onOllamaSkip?: (reason: string) => void;
+  /** OpenGateway fallback (Anthropic-compatible /v1/messages). Tried before
+   *  Ollama once the pool is blocked; same options shape as Ollama's. */
+  opengatewayFallback?: OllamaFallbackRouteOptions;
+  /** Fired after OpenGateway answered (or started answering) a request. */
+  onOpenGatewayFallback?: (info: OllamaRouteInfo) => void;
+  onOpenGatewaySkip?: (reason: string) => void;
 }
 
 export type OpenAIUsage = BridgeUsage;
@@ -674,25 +680,34 @@ export function mountMessagesCrossProviderRoute(
   // Separate from provider pins: fallback must still yield to a recovered Claude pool.
   const fallbackAccounts = new Map<string, string>();
 
-  const decideOllama = (claudeModel: string, estimatedPromptTokens: number | null): OllamaDecision => {
+  const opengateway = opts.opengatewayFallback;
+
+  const decideWith = (
+    fb: OllamaFallbackRouteOptions | undefined,
+    onSkip: ((reason: string) => void) | undefined,
+    claudeModel: string,
+    estimatedPromptTokens: number | null,
+  ): OllamaDecision => {
     const decision = decideOllamaFallback({
-      config: ollama ? (ollama.spill ? { ...ollama.config, spill: ollama.spill() } : ollama.config) : null,
+      config: fb ? (fb.spill ? { ...fb.config, spill: fb.spill() } : fb.config) : null,
       claudeModel,
       anthropicAvailable: () => opts.hasAvailableAnthropicAccount?.(claudeModel) ?? true,
-      poolWaitSeconds: () => ollama?.poolWaitSeconds(claudeModel) ?? 0,
+      poolWaitSeconds: () => fb?.poolWaitSeconds(claudeModel) ?? 0,
       estimatedPromptTokens,
-      apiKey: () => ollama?.apiKey(),
-      matchedTiers: ollama?.matchedTiers,
-      ...(ollama?.budget ? { budget: ollama.budget } : {}),
-      ...(ollama?.poolTight ? { poolTight: () => ollama.poolTight!(claudeModel) } : {}),
+      apiKey: () => fb?.apiKey(),
+      matchedTiers: fb?.matchedTiers,
+      ...(fb?.budget ? { budget: fb.budget } : {}),
+      ...(fb?.poolTight ? { poolTight: () => fb.poolTight!(claudeModel) } : {}),
     });
     // Only a decision taken against a blocked pool is worth surfacing; the
     // everyday "Anthropic can serve" answer would bury it.
     if (!decision.use && decision.reason !== "disabled" && decision.reason !== "anthropic-available") {
-      opts.onOllamaSkip?.(decision.detail ? `${decision.reason} (${decision.detail})` : decision.reason);
+      onSkip?.(decision.detail ? `${decision.reason} (${decision.detail})` : decision.reason);
     }
     return decision;
   };
+  const decideOllama = (m: string, e: number | null) => decideWith(ollama, opts.onOllamaSkip, m, e);
+  const decideOpenGateway = (m: string, e: number | null) => decideWith(opengateway, opts.onOpenGatewaySkip, m, e);
 
   // count_tokens is answered locally while requests are going to Ollama:
   // Ollama does not implement it (404; a known bug can hang the daemon on it),
@@ -716,10 +731,11 @@ export function mountMessagesCrossProviderRoute(
       const route = selectRoute(req.body.model, opts.modelRouting);
       if (route.provider !== "anthropic_subscription") return next();
       stripAnthropicPrefix(req, route.upstreamModel);
-      if (!ollama) return next();
+      if (!ollama && !opengateway) return next();
       {
         const estimated = estimatePromptTokens(req._ccRawBody);
-        const decision = decideOllama(route.upstreamModel, estimated);
+        const og = opengateway ? decideOpenGateway(route.upstreamModel, estimated) : null;
+        const decision = og?.use ? og : decideOllama(route.upstreamModel, estimated);
         if (!decision.use) return next();
         res.json({ input_tokens: estimated ?? 0 });
       }
@@ -1024,22 +1040,28 @@ export function mountMessagesCrossProviderRoute(
       // The same attempt, kept for the in-router failover (server.ts): once every
       // account has refused this request, the pool is blocked and the decision
       // can come out the other way. True when Ollama answered or the client left.
-      const tryOllama = async (): Promise<boolean> => {
-        if (!ollama || res.headersSent) return false;
-        const decision = decideOllama(route.upstreamModel, estimatedPromptTokens);
+      const tryFallback = async (
+        fb: OllamaFallbackRouteOptions | undefined,
+        decide: (m: string, e: number | null) => OllamaDecision,
+        onFallback: ((info: OllamaRouteInfo) => void) | undefined,
+        onSkip: ((reason: string) => void) | undefined,
+        label: string,
+      ): Promise<boolean> => {
+        if (!fb || res.headersSent) return false;
+        const decision = decide(route.upstreamModel, estimatedPromptTokens);
         if (!decision.use) return false;
         const outcome = await forwardToOllama({
-          baseUrl: ollama.config.baseUrl,
-          apiKey: ollama.apiKey(),
+          baseUrl: fb.config.baseUrl,
+          apiKey: fb.apiKey(),
           upstreamModel: decision.model,
           publicModel: req.body.model ?? route.publicModel,
           effort: decision.effort,
           body: req.body as unknown as Record<string, unknown>,
-          timeoutMs: ollama.timeoutMs,
-          fetchImpl: ollama.fetchImpl,
+          timeoutMs: fb.timeoutMs,
+          fetchImpl: fb.fetchImpl,
         }, res);
         if (outcome.ok) {
-          opts.onOllamaFallback?.({
+          onFallback?.({
             upstreamModel: decision.model,
             poolWaitSeconds: decision.waitSeconds,
             ...(decision.spill ? { spill: true } : {}),
@@ -1050,17 +1072,20 @@ export function mountMessagesCrossProviderRoute(
           });
           return true;
         }
-        // The client hung up before Ollama answered. Nothing failed, and the
-        // pool's 429 would only be logged for a request nobody is waiting on.
+        // The client hung up before the fallback answered. Nothing failed, and
+        // the pool's 429 would only be logged for a request nobody is waiting on.
         if (outcome.reason === "client_closed" || res.destroyed) return true;
-        // Nothing was written: the client gets the pool's own 429, whose
-        // Retry-After says when Claude is back. Ollama's error says nothing
-        // useful about that.
-        opts.onOllamaSkip?.(`ollama-failed (${outcome.reason}${outcome.status ? ` ${outcome.status}` : ""}: ${outcome.detail.slice(0, 120)})`);
+        // Nothing was written: try the next fallback, or the client gets the
+        // pool's own 429, whose Retry-After says when Claude is back.
+        onSkip?.(`${label}-failed (${outcome.reason}${outcome.status ? ` ${outcome.status}` : ""}: ${outcome.detail.slice(0, 120)})`);
         return false;
       };
+      // OpenGateway first, Ollama behind it.
+      const tryOllama = async (): Promise<boolean> =>
+        (await tryFallback(opengateway, decideOpenGateway, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"))
+        || (await tryFallback(ollama, decideOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"));
       if (await tryOllama()) return;
-      if (ollama) req._ccOllamaFailover = tryOllama;
+      if (ollama || opengateway) req._ccOllamaFailover = tryOllama;
 
       next();
     },
