@@ -42,7 +42,7 @@ import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, g
 /** Names one Anthropic seat to send a single request to (quota refresh probe). */
 const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
-import { usageHistory, openAISample, ollamaSample, DAY_MS, HOUR_MS } from "./usage-history.js";
+import { usageHistory, openAISample, ollamaSample, openGatewaySample, DAY_MS, HOUR_MS } from "./usage-history.js";
 import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
 import { createOpenGatewayCreditsMonitor } from "../providers/opengateway/credits.js";
 import { createOllamaQuotaMonitor } from "../providers/ollama/cloud-quota.js";
@@ -1487,6 +1487,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         stats.totalInputTokens += usage.input_tokens;
         stats.totalOutputTokens += usage.output_tokens;
         stats.totalCacheReadTokens += usage.cache_read_input_tokens ?? 0;
+        const sample = openGatewaySample(usage, upstreamModel, Date.now());
+        if (sample) usageHistory.record(sample);
       }
       if (failedAfterStart) {
         stats.totalErrors++;
