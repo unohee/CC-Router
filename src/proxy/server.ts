@@ -44,6 +44,7 @@ const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, DAY_MS, HOUR_MS } from "./usage-history.js";
 import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { createOpenGatewayCreditsMonitor } from "../providers/opengateway/credits.js";
 import { createOllamaQuotaMonitor } from "../providers/ollama/cloud-quota.js";
 import { OllamaDailyBudget, budgetBalanceOf, resolveOllamaDailyBudgetConfig } from "../providers/ollama/daily-budget.js";
 
@@ -446,6 +447,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       console.log(chalk.gray(`  OpenGateway fallback: ${opengatewayConfig.model} (frontier → ${opengatewayConfig.tierMap.frontier ?? opengatewayConfig.model}) via ${opengatewayConfig.baseUrl} when every account is blocked`));
     }
   }
+  const opengatewayCredits = opengatewayConfig
+    ? createOpenGatewayCreditsMonitor({
+        baseUrl: opengatewayConfig.baseUrl,
+        apiKey: () => readOllamaApiKey(opengatewayConfig),
+      })
+    : null;
   const opengatewayStatus = {
     serving: false,
     lastServedAt: null as number | null,
@@ -995,6 +1002,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
           baseUrl: opengatewayConfig.baseUrl,
           minWaitSeconds: opengatewayConfig.minWaitSeconds,
           keyPresent: Boolean(readOllamaApiKey(opengatewayConfig)),
+          credits: opengatewayCredits?.snapshot() ?? null,
           ...ollamaReadiness(opengatewayConfig),
           serving: opengatewayStatus.serving,
           lastServedAt: opengatewayStatus.lastServedAt,

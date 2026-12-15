@@ -720,6 +720,7 @@ const SCRIPT = String.raw`
       tr.appendChild(lab(el("td", "dim mono", a.expiresInMs > 0 ? "expires in " + dur(a.expiresInMs) : "expired"), "Token"));
       return tr;
     });
+    if (h.opengatewayFallback) rows.push(openGatewayAccountRow(h.opengatewayFallback));
     if (h.ollamaFallback && h.ollamaFallback.enabled) rows.push(ollamaAccountRow(h.ollamaFallback));
     $("accbody").replaceChildren.apply($("accbody"), rows);
     // Counted by the same rule as the Status column. The server's own healthy
@@ -728,6 +729,39 @@ const SCRIPT = String.raw`
     var okCount = h.accounts.filter(function (a) { return accountStatus(a).tone === "good"; }).length;
     $("accsum").textContent = okCount + " of " + h.accounts.length
       + (h.ollamaFallback && h.ollamaFallback.enabled ? " subscription accounts ok" : " ok");
+  }
+
+  function openGatewayAccountRow(a) {
+    var tr = el("tr");
+    var idCell = el("td", "acct", "OpenGateway");
+    idCell.appendChild(el("span", "plan", a.model || "fallback"));
+    tr.appendChild(idCell);
+    var c = a.credits;
+    var known = c && c.status === "known" && isNum(c.balanceUsd);
+    var empty = known && c.balanceUsd <= 0;
+    var state = empty ? "credits exhausted" : a.serving ? "serving" : a.ready ? "ready" : a.inactiveReason === "no-api-key" ? "needs API key" : "inactive";
+    var stCell = lab(el("td"), "Status");
+    stCell.appendChild(glyph(empty ? "crit" : a.ready ? "good" : "warn", empty ? "■" : a.ready ? "✓" : "▲"));
+    stCell.appendChild(document.createTextNode(state));
+    tr.appendChild(stCell);
+    var quotaCell = lab(el("td"), "Prepaid credits", true);
+    quotaCell.setAttribute("colspan", "2");
+    var text = el("div", "wtext");
+    if (known) {
+      text.appendChild(el("strong", "pct", "$" + c.balanceUsd.toFixed(2) + " remaining"));
+      if (a.tierMap && a.tierMap.frontier) text.appendChild(el("span", "note", "Fable-class → " + a.tierMap.frontier));
+      if (c.checkedAt) text.appendChild(el("span", "note", "checked " + ago(c.checkedAt)));
+    } else {
+      text.appendChild(el("span", "note", "balance unavailable"));
+      if (c && c.reason) text.appendChild(el("span", "note", c.reason));
+    }
+    quotaCell.appendChild(text); tr.appendChild(quotaCell);
+    tr.appendChild(lab(el("td", "num", num(a.requests)), "Requests"));
+    tr.appendChild(lab(el("td", "num", num(a.errors)), "Errors"));
+    tr.appendChild(lab(el("td", "dim mono", "—"), "Last hour"));
+    tr.appendChild(lab(el("td", "dim mono", ago(a.lastServedAt)), "Last used"));
+    tr.appendChild(lab(el("td", "dim mono", a.keyPresent ? "API key set" : "API key missing"), "Authentication"));
+    return tr;
   }
 
   function ollamaAccountRow(a) {
