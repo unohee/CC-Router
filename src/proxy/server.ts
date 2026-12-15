@@ -43,7 +43,7 @@ import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, g
 const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, DAY_MS, HOUR_MS } from "./usage-history.js";
-import { resolveOllamaFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
 import { createOllamaQuotaMonitor } from "../providers/ollama/cloud-quota.js";
 import { OllamaDailyBudget, budgetBalanceOf, resolveOllamaDailyBudgetConfig } from "../providers/ollama/daily-budget.js";
 
@@ -434,6 +434,26 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   const latestBalance = () => budgetBalanceOf(ollamaQuota?.snapshot());
   /** Latest budget verdict as health wants it. */
   const budgetSnapshot = () => ollamaBudget?.verdict(latestBalance()) ?? null;
+
+  // OpenGateway fallback — opt-in, null unless enabled. Tried before Ollama.
+  const opengatewayConfig = resolveOpenGatewayFallbackConfig(initialConfig.opengatewayFallback);
+  if (opengatewayConfig) {
+    if (!opengatewayConfig.model && !opengatewayConfig.tierMap.opus) {
+      console.warn(chalk.yellow("⚠ OpenGateway fallback is enabled but no model is set — it will stay inactive."));
+    } else if (opengatewayConfig.keyRequired && !readOllamaApiKey(opengatewayConfig)) {
+      console.warn(chalk.yellow(`⚠ OpenGateway fallback: ${opengatewayConfig.apiKeyEnv} is not set — it will stay inactive.`));
+    } else {
+      console.log(chalk.gray(`  OpenGateway fallback: ${opengatewayConfig.model} (frontier → ${opengatewayConfig.tierMap.frontier ?? opengatewayConfig.model}) via ${opengatewayConfig.baseUrl} when every account is blocked`));
+    }
+  }
+  const opengatewayStatus = {
+    serving: false,
+    lastServedAt: null as number | null,
+    requests: 0,
+    errors: 0,
+    lastSkipReason: null as string | null,
+    lastSkipAt: null as number | null,
+  };
 
   /** What /cc-router/health reports about the Ollama fallback. `serving` is
    *  true from an Ollama answer until the next successful Anthropic one. */
@@ -968,6 +988,22 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // buffer for the window, not the 50 rows above, which a busy pool fills in
       // under a minute.
       severity: computeSeverity(accountViews, stats.getLogsSince(Date.now() - BURST_WINDOW_MS), Date.now()),
+      opengatewayFallback: opengatewayConfig
+        ? {
+          model: opengatewayConfig.model || null,
+          tierMap: opengatewayConfig.tierMap,
+          baseUrl: opengatewayConfig.baseUrl,
+          minWaitSeconds: opengatewayConfig.minWaitSeconds,
+          keyPresent: Boolean(readOllamaApiKey(opengatewayConfig)),
+          ...ollamaReadiness(opengatewayConfig),
+          serving: opengatewayStatus.serving,
+          lastServedAt: opengatewayStatus.lastServedAt,
+          requests: opengatewayStatus.requests,
+          errors: opengatewayStatus.errors,
+          lastSkipReason: opengatewayStatus.lastSkipReason,
+          lastSkipAt: opengatewayStatus.lastSkipAt,
+        }
+        : null,
       ollamaFallback: ollamaConfig
         ? {
           enabled: true,
@@ -1422,6 +1458,44 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         ...activity,
       });
     },
+    ...(opengatewayConfig ? {
+      opengatewayFallback: {
+        config: opengatewayConfig,
+        poolWaitSeconds: (model?: string) => pool.secondsUntilAvailable(model),
+        apiKey: () => readOllamaApiKey(opengatewayConfig),
+        timeoutMs: proxyRequestTimeoutMs,
+      },
+    } : {}),
+    onOpenGatewaySkip: (reason) => {
+      opengatewayStatus.lastSkipReason = reason;
+      opengatewayStatus.lastSkipAt = Date.now();
+    },
+    onOpenGatewayFallback: ({ upstreamModel, poolWaitSeconds, usage, failedAfterStart, clientClosed, ...activity }) => {
+      opengatewayStatus.serving = true;
+      opengatewayStatus.requests++;
+      opengatewayStatus.lastServedAt = Date.now();
+      console.log(chalk.magenta(`⇄ OPENGATEWAY → ${upstreamModel}`) + chalk.gray(` (Anthropic blocked for ${poolWaitSeconds}s)`));
+      if (usage) {
+        stats.totalInputTokens += usage.input_tokens;
+        stats.totalOutputTokens += usage.output_tokens;
+        stats.totalCacheReadTokens += usage.cache_read_input_tokens ?? 0;
+      }
+      if (failedAfterStart) {
+        stats.totalErrors++;
+        opengatewayStatus.errors++;
+      }
+      const msg = `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by OpenGateway (${upstreamModel})`;
+      stats.addLog({
+        ts: Date.now(), accountId: "opengateway", model: upstreamModel,
+        type: failedAfterStart ? "error" : "route",
+        details: failedAfterStart ? `${msg} — upstream failed mid-response`
+          : clientClosed ? `${msg} — client disconnected` : msg,
+        inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens,
+        cacheReadTokens: usage?.cache_read_input_tokens,
+        ...(clientClosed ? { clientClosed: true } : {}),
+        ...activity,
+      });
+    },
     ...(ollamaConfig ? {
       ollamaFallback: {
         config: ollamaConfig,
@@ -1591,6 +1665,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         if (status < 400) resetBare429Streak(account);
 
         // The first Anthropic answer after a stretch on Ollama closes it.
+        if (status < 400 && opengatewayStatus.serving) opengatewayStatus.serving = false;
         if (status < 400 && ollamaStatus.serving) {
           ollamaStatus.serving = false;
           logOllamaTransition("anthropic", `${account.id} answered`);
