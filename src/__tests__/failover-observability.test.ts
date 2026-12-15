@@ -54,7 +54,7 @@ describe("the dashboard", () => {
     expect(html).toContain("function renderFailover");
     expect(html).toContain("renderFailover(h)");
     expect(html).toContain("validFailover(f)");
-    for (const label of ["Recovered on another account", "Answered by Ollama", "Refusal passed on", "Refused by"]) expect(html).toContain(label);
+    for (const label of ["Recovered on another account", "Answered by a fallback", "Refusal passed on", "Refused by"]) expect(html).toContain(label);
     for (const src of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])) {
       expect(() => new Function(src)).not.toThrow();
     }

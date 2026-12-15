@@ -15,7 +15,7 @@
 import { PLACEMENT_REASONS, emptyPlacementCounts, type PlacementCounts, type PlacementReason } from "./seat-metrics.js";
 import type { BridgeUsage } from "../protocol/openai-usage.js";
 
-export type UsageProvider = "anthropic" | "openai" | "ollama";
+export type UsageProvider = "anthropic" | "openai" | "ollama" | "opengateway";
 
 export const HOUR_MS = 3_600_000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -142,7 +142,7 @@ function count(value: unknown): number {
 }
 
 function isProvider(value: unknown): value is UsageProvider {
-  return value === "anthropic" || value === "openai" || value === "ollama";
+  return value === "anthropic" || value === "openai" || value === "ollama" || value === "opengateway";
 }
 
 export interface UsageHistoryOptions {
@@ -424,6 +424,16 @@ export function ollamaSample(
     cacheRead: usage.cache_read_input_tokens, cacheCreation: usage.cache_creation_input_tokens,
     request: true,
   };
+}
+
+/** A request answered by the OpenGateway fallback; its own provider, like Ollama's. */
+export function openGatewaySample(
+  usage: Parameters<typeof ollamaSample>[0],
+  model: unknown,
+  ts: number,
+): UsageSample | null {
+  const sample = ollamaSample(usage, model, ts);
+  return sample ? { ...sample, provider: "opengateway" } : null;
 }
 
 /** The process-wide store the proxy records into and the usage endpoint reads. */

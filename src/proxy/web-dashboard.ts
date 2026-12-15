@@ -758,7 +758,7 @@ const SCRIPT = String.raw`
     quotaCell.appendChild(text); tr.appendChild(quotaCell);
     tr.appendChild(lab(el("td", "num", num(a.requests)), "Requests"));
     tr.appendChild(lab(el("td", "num", num(a.errors)), "Errors"));
-    tr.appendChild(lab(el("td", "dim mono", "—"), "Last hour"));
+    tr.appendChild(lastHourCell("opengateway"));
     tr.appendChild(lab(el("td", "dim mono", ago(a.lastServedAt)), "Last used"));
     tr.appendChild(lab(el("td", "dim mono", a.keyPresent ? "API key set" : "API key missing"), "Authentication"));
     return tr;
@@ -1187,7 +1187,7 @@ const SCRIPT = String.raw`
   // ── failover ───────────────────────────────────────────────────────────────
   var FO_OUTCOMES = [
     ["recovered", "Recovered on another account", "Another account answered."],
-    ["ollama", "Answered by Ollama", "Every account refused; the Ollama fallback answered."],
+    ["ollama", "Answered by a fallback", "Every account refused; the OpenGateway or Ollama fallback answered."],
     ["exhausted", "Refusal passed on", "Every account refused and Ollama did not answer: the last refusal went to the client."],
     ["refused", "Refused after a retry", "Another account answered with a status that is not retried (a 4xx)."],
     ["clientGone", "Client hung up", "The client left before an answer."]
@@ -1564,7 +1564,8 @@ const SCRIPT = String.raw`
     if (m.rows.length === 0) kids.push(el("li", "note", "No usage in the last " + m.windowDays + " days."));
     m.rows.forEach(function (r) {
       var name = r.provider === "openai" ? r.model + " (OpenAI)"
-        : r.provider === "ollama" ? r.model + " (Ollama)" : r.model;
+        : r.provider === "ollama" ? r.model + " (Ollama)"
+        : r.provider === "opengateway" ? r.model + " (OpenGateway)" : r.model;
       kids.push(shareRow(name, r.share, num(r.total) + " · " + pct(r.share), r.model + " · " + plural(r.requests, "request")));
     });
     if (m.others) kids.push(shareRow(plural(m.others.count, "other model"), m.others.share, num(m.others.total) + " · " + pct(m.others.share), ""));
@@ -1715,7 +1716,7 @@ const SCRIPT = String.raw`
   function patternFill(d, i) { return "url(#model-pattern-" + seriesSlot(d, i) + ")"; }
   function seriesName(x) {
     if (x.other) return "Other models";
-    return x.provider === "openai" ? x.model + " (OpenAI)" : x.provider === "ollama" ? x.model + " (Ollama)" : x.model;
+    return x.provider === "openai" ? x.model + " (OpenAI)" : x.provider === "ollama" ? x.model + " (Ollama)" : x.provider === "opengateway" ? x.model + " (OpenGateway)" : x.model;
   }
   function pad2(n) { return (n < 10 ? "0" : "") + n; }
   // Hours are instants, shown in this browser's zone, which is the zone the

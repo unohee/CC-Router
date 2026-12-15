@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  UsageHistory, sanitizeModel, openAISample, ollamaSample, HOUR_MS, DAY_MS, RETENTION_DAYS, UNKNOWN_MODEL, OTHER_MODEL,
+  UsageHistory, sanitizeModel, openAISample, ollamaSample, openGatewaySample, HOUR_MS, DAY_MS, RETENTION_DAYS, UNKNOWN_MODEL, OTHER_MODEL,
 } from "../proxy/usage-history.js";
 
 const NOW = Date.UTC(2026, 9, 16, 12, 30); // 2026-10-16 12:30Z
@@ -306,5 +306,26 @@ describe("ollamaSample", () => {
 
   it("makes nothing when the response reported no usage", () => {
     expect(ollamaSample(undefined, "glm:cloud", NOW)).toBeNull();
+  });
+});
+
+describe("openGatewaySample", () => {
+  it("lands as its own provider, apart from Ollama, and survives a save and restore", () => {
+    const { h } = store();
+    h.record(openGatewaySample({ input_tokens: 30, output_tokens: 9, cache_read_input_tokens: 5 }, "deepseek/deepseek-v4.1-flash-ultrafast", NOW)!);
+    h.record(ollamaSample({ input_tokens: 1, output_tokens: 1 }, "deepseek/deepseek-v4.1-flash-ultrafast", NOW)!);
+    const og = h.buckets().filter(b => b.provider === "opengateway");
+    expect(og).toEqual([{
+      hour: HOUR, provider: "opengateway", model: "deepseek/deepseek-v4.1-flash-ultrafast",
+      input: 30, output: 9, cacheRead: 5, cacheCreation: 0, requests: 1,
+    }]);
+    expect(h.buckets()).toHaveLength(2);
+    const { h: restored } = store();
+    expect(restored.restore(h.toFile())).toBe(true);
+    expect(restored.buckets().filter(b => b.provider === "opengateway")).toEqual(og);
+  });
+
+  it("makes nothing when the response reported no usage", () => {
+    expect(openGatewaySample(undefined, "m", NOW)).toBeNull();
   });
 });
