@@ -8,9 +8,9 @@ import {
   type HealthView,
   type OllamaView,
   type OpenGatewayView,
-  type PerfStat,
   type PerfView,
 } from "./health";
+import { errMark } from "./lasthour";
 import { GLYPH_OF, TONE_OF, type Mark, type Tone } from "./verdict";
 import { fillTone, windowView, type WindowView } from "./windows";
 
@@ -103,13 +103,6 @@ export function accountStatus(a: AccountView, ctx: Ctx): Mark {
   if (s.state === "cooling") text = `${s.scope ? `${s.scope} ` : ""}cooling${isNum(s.until) ? ` ${dur(s.until - ctx.now)}` : ""}`;
   else if (s.state === "near") text = (s.util ?? 0) >= 1 ? "at limit" : "near limit";
   return { tone: TONE_OF[s.rung], glyph: GLYPH_OF[s.rung], text };
-}
-
-const ERR_LOUD = 0.05;
-
-function errMark(x: PerfStat): Mark | null {
-  if (!x.errorRate || x.errorRate < ERR_LOUD) return null;
-  return x.errors === x.rateLimited ? { tone: "watch", glyph: "▲", text: "mostly 429" } : { tone: "problem", glyph: "■", text: "errors" };
 }
 
 export function lastHourView(perf: PerfView | null, id: string): LastHourView {

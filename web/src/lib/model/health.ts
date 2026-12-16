@@ -122,6 +122,10 @@ export interface HealthView {
   accounts?: AccountView[];
   severity?: unknown;
   performance?: unknown;
+  recentLogs?: unknown;
+  failover?: unknown;
+  continuity?: unknown;
+  supply?: unknown;
   balance?: { rules?: string; seats?: unknown[] };
   opengatewayFallback?: OpenGatewayView | null;
   ollamaFallback?: OllamaView | null;

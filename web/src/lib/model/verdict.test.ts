@@ -40,6 +40,20 @@ describe("the status strip", () => {
     }
   });
 
+  it("says how old a reading is when a warning rests on it, and not when it is current", () => {
+    const rl = (over: Record<string, unknown>) => ({ ...NO_LIMITS, status: "allowed", fiveHourUtil: 0.3, fiveHourReset: inMin(60), lastUpdated: Date.now(), ...over });
+    const idle = account({ id: "kyte", weeklyWindow: "seen",
+      rateLimits: rl({ fiveHourUtil: 0, fiveHourReset: 0, sevenDayUtil: 0.88, sevenDayReset: inMin(3000), lastUpdated: Date.now() - 43 * 3_600_000 }) });
+    expect(strip(health([account({ id: "lyra", rateLimits: rl({}) }), idle])).reasons).toEqual(["kyte 7d 88% · 43h old"]);
+    expect(strip(health([account({ id: "hot", rateLimits: rl({ fiveHourUtil: 0.85 }) })])).reasons).toEqual(["hot 5h 85%"]);
+  });
+
+  it("refuses a verdict whose age is not a number", () => {
+    const doc = health([account()]) as { severity: { accounts: Record<string, unknown>[] } };
+    doc.severity.accounts[0] = { ...doc.severity.accounts[0], age: "old" };
+    expect(strip(doc as unknown as Record<string, unknown>).level).toBe("unknown");
+  });
+
   it("has a verdict for every fixture state the e2e suite renders, and none for an unreachable router", () => {
     for (const state of FIXTURE_STATES) {
       const doc = fixtureHealth(state);

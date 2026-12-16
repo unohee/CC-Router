@@ -237,3 +237,43 @@ describe("accounts table", () => {
     expect(og({ status: "unknown", reason: "HTTP 500" })).toMatchObject({ headline: null, meterText: "balance unavailable" });
   });
 });
+
+describe("weekly windows and old readings", () => {
+  const noWeekly = (over: Record<string, unknown> = {}) => ({
+    ...NO_LIMITS, status: "allowed", fiveHourUtil: 0.3, fiveHourReset: inMin(60), lastUpdated: Date.now(), ...over,
+  });
+
+  it("says a 7-day window was not reported only when the router has seen enough responses without one", () => {
+    const [teams, fresh] = view(health([
+      account({ id: "teams", weeklyWindow: "not-reported", rateLimits: noWeekly() }),
+      account({ id: "fresh", weeklyWindow: "unknown", rateLimits: noWeekly() }),
+    ])).rows.map(seat);
+    expect(teams.sevenDay).toMatchObject({ kind: "none", note: "no 7d window reported" });
+    expect(teams.sevenDay.kind === "none" && teams.sevenDay.why).toContain("what was reported, not what the plan is");
+    expect(fresh.sevenDay).toMatchObject({ kind: "none", note: "no reading" });
+  });
+
+  it("leaves the 5-hour side alone, and a 7-day window that exists keeps its figure", () => {
+    const [row] = view(health([account({
+      id: "kyte", weeklyWindow: "seen", rateLimits: noWeekly({ sevenDayUtil: 0.5, sevenDayReset: inMin(3000) }),
+    })])).rows.map(seat);
+    expect(words(row.fiveHour)).toMatch(/^30%/);
+    expect(words(row.sevenDay)).toMatch(/^50%/);
+  });
+
+  it("says how old the reading is beside a warning built on it", () => {
+    const idle = account({
+      id: "kyte", weeklyWindow: "seen",
+      rateLimits: noWeekly({ fiveHourUtil: 0, fiveHourReset: 0, sevenDayUtil: 0.88, sevenDayReset: inMin(3000), lastUpdated: Date.now() - 43 * 3_600_000 }),
+    });
+    const [lyra, kyte] = view(health([account({ id: "lyra", rateLimits: noWeekly() }), idle])).rows.map(seat);
+    expect(words(kyte.sevenDay)).toContain("88%");
+    expect(words(kyte.sevenDay)).toContain("read 1d 19h ago");
+    expect(words(lyra.fiveHour)).not.toContain("read ");
+  });
+
+  it("does not age-stamp a reading that is current", () => {
+    const [hot] = view(health([account({ id: "hot", rateLimits: noWeekly({ fiveHourUtil: 0.85 }) })])).rows.map(seat);
+    expect(words(hot.fiveHour)).not.toContain("read ");
+  });
+});
