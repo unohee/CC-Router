@@ -49,8 +49,12 @@ for state in "${states[@]}"; do
     code=$?
     set -e
     n=$(node -e 'try { const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(Array.isArray(r) ? r.length : -1) } catch { console.log(-1) }' "$out")
-    if test "$n" -lt 0; then cat "$work/err" >&2; fail "detector produced no result for $state at $vp (exit $code)"; fi
-    if test "$code" -ne 0 || test "$n" -ne 0; then
+    case "$code" in
+      0) test "$n" -eq 0 || fail "detector exited 0 with $n finding(s) for $state at $vp" ;;
+      2) test "$n" -gt 0 || { cat "$work/err" >&2; fail "detector reported findings but listed none for $state at $vp"; } ;;
+      *) cat "$work/err" >&2; fail "detector failed for $state at $vp (exit $code)" ;;
+    esac
+    if test "$code" -eq 2; then
       findings=$((findings + n))
       printf '[detect] %s %s: %s finding(s)\n' "$state" "$vp" "$n"
       node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))) console.log(`  [${f.antipattern}] ${f.selector ?? ""} ${f.snippet ?? ""}`)' "$out"

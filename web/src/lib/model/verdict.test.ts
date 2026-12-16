@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { account, fixtureHealth, FIXTURE_STATES, health, inMin, NO_LIMITS } from "../../../fixtures/health";
 import { validSeverity } from "./health";
-import { headerMeta, outageText, sinceLine, updatedText } from "./page";
+import { headerMeta, outageAge, outageReason, sinceLine, updatedText } from "./page";
 import { stripView } from "./verdict";
 
 const strip = (doc: Record<string, unknown>) => stripView(validSeverity(doc.severity));
@@ -67,8 +67,9 @@ describe("page lines", () => {
 
   it("says plainly when the router cannot be reached, and how old the data on screen is", () => {
     const now = Date.now();
-    expect(outageText("socket hang up", 0, now)).toBe("Can't reach the router (socket hang up).");
-    expect(outageText("the router answered HTTP 503", now - 65_000, now)).toBe("Can't reach the router (the router answered HTTP 503). Showing data from 1m ago.");
+    expect(outageReason("socket hang up")).toBe("Can't reach the router (socket hang up).");
+    expect(outageAge(0, now)).toBe("");
+    expect(outageAge(now - 65_000, now)).toBe("Showing data from 1m ago.");
     expect(updatedText(0, now)).toBe("");
     expect(updatedText(now - 3000, now)).toBe("updated 3s ago");
   });

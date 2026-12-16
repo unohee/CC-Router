@@ -3,10 +3,9 @@
   import OutageBanner from "$lib/components/OutageBanner.svelte";
   import StatusStrip from "$lib/components/StatusStrip.svelte";
   import TopBar from "$lib/components/TopBar.svelte";
-  import * as Tooltip from "$lib/components/ui/tooltip";
   import { accountsView } from "$lib/model/accounts";
   import { validPerf, validSeverity } from "$lib/model/health";
-  import { headerMeta, outageText, sinceLine, updatedText } from "$lib/model/page";
+  import { headerMeta, outageAge, outageReason, sinceLine, updatedText } from "$lib/model/page";
   import { stripView } from "$lib/model/verdict";
   import { HealthPoll } from "$lib/state/health.svelte";
 
@@ -18,12 +17,11 @@
   const accounts = $derived(health.data ? accountsView(health.data, sev, perf, health.now) : null);
 </script>
 
-<Tooltip.Provider delayDuration={150}>
   <div class="mx-auto flex max-w-[1440px] flex-col gap-4 px-4 pt-6 pb-12 md:px-6">
     <TopBar meta={health.data ? headerMeta(health.data) : "Connecting…"} updated={updatedText(health.okAt, health.now)} />
 
     {#if health.failure}
-      <OutageBanner text={outageText(health.failure, health.okAt, health.now)} />
+      <OutageBanner reason={outageReason(health.failure)} age={outageAge(health.okAt, health.now)} />
     {:else if health.data}
       <StatusStrip view={stripView(sev)} />
     {/if}
@@ -35,4 +33,3 @@
       {/if}
     </main>
   </div>
-</Tooltip.Provider>

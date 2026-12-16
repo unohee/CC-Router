@@ -44,12 +44,14 @@ export function mountWebApp(app: Express, root: string = defaultWebRoot()): void
   const indexPath = `${root.replace(/\/?$/, "/")}index.html`;
   app.use(WEB_ASSETS_PATH, express.static(root, {
     index: false,
-    fallthrough: false,
     setHeaders(res, path) {
       res.setHeader("x-content-type-options", "nosniff");
       res.setHeader("cache-control", /[\\/]assets[\\/]/.test(path) ? "public, max-age=31536000, immutable" : "no-cache");
     },
   }));
+  app.use(WEB_ASSETS_PATH, (_req: Request, res: Response) => {
+    res.status(404).set({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...HARDENING }).send("not found\n");
+  });
   app.get(WEB_APP_PATH, (_req: Request, res: Response) => {
     if (!existsSync(indexPath)) {
       res.status(503).set({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...HARDENING })

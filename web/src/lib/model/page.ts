@@ -17,9 +17,14 @@ export function sinceLine(h: HealthView): string {
     + ` · ${num(refreshes)} ${refreshes === 1 ? "token refresh" : "token refreshes"}`;
 }
 
-/** While the router cannot be reached, the last verdict would read as reassurance; the banner says how old the data is. */
-export function outageText(reason: string, okAt: number, now: number): string {
-  return `Can't reach the router (${reason}).${okAt ? ` Showing data from ${dur(now - okAt)} ago.` : ""}`;
+/** The banner's live part: why the router cannot be reached. Announced once, not every second. */
+export function outageReason(reason: string): string {
+  return `Can't reach the router (${reason}).`;
+}
+
+/** While the router cannot be reached the last verdict would read as reassurance, so the page says how old its data is. */
+export function outageAge(okAt: number, now: number): string {
+  return okAt ? `Showing data from ${dur(now - okAt)} ago.` : "";
 }
 
 export function updatedText(okAt: number, now: number): string {

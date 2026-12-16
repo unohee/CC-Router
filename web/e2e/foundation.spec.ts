@@ -69,6 +69,19 @@ test("unreachable: a banner says so and no verdict is shown as if it were curren
   await expect(page.locator("#accounts")).toHaveCount(0);
 });
 
+test("a router lost after a good poll: the banner replaces the verdict and says how old the data on screen is", async ({ page }) => {
+  const watch = await openState(page, "healthy");
+  await page.route("**/cc-router/health", route => route.fulfill({ status: 502, body: "bad gateway" }));
+  await expect(page.locator("#banner")).toContainText("Can't reach the router (the router answered HTTP 502).", { timeout: 10_000 });
+  await expect(page.locator("#banner")).toContainText(/Showing data from \d+s ago\./);
+  await expect(page.locator("#banner [role=alert]")).toHaveText("Can't reach the router (the router answered HTTP 502).");
+  await expect(page.locator("#strip")).toHaveCount(0);
+  await expect(page.locator("#main")).toHaveAttribute("data-stale", "true");
+  await expect(page.locator('[data-account="seat-1"]').first()).toBeVisible();
+  watch.consoleErrors.splice(0);
+  await expectGates(page, { ...watch, consoleErrors: [] });
+});
+
 test("a reading meter carries its value", async ({ page }) => {
   await openState(page, "healthy");
   const meter = page.locator('[role="meter"][aria-label="seat-1 5-hour window"]');
@@ -76,14 +89,16 @@ test("a reading meter carries its value", async ({ page }) => {
   await expect(meter).toHaveAttribute("aria-valuetext", /^18% used, resets in 2h 1\dm$/);
 });
 
-test("a missing reading explains itself from the keyboard", async ({ page }) => {
+test("a missing reading explains itself, from the keyboard and by touch", async ({ page }, info) => {
   await openState(page, "no-reading");
   const note = page.getByRole("button", { name: "not measured yet" }).first();
-  await note.focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
-  await expect(note).toBeFocused();
-  await expect(page.locator('[data-slot="tooltip-content"]')).toContainText("has not served a request since the router started");
+  if (info.project.name === "phone") await note.tap();
+  else { await note.focus(); await page.keyboard.press("Enter"); }
+  await expect(note).toHaveAttribute("aria-expanded", "true");
+  const panel = page.locator('[data-slot="popover-content"]');
+  await expect(panel).toContainText("has not served a request since the router started");
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
 });
 
 test("the page is served under a CSP without 'unsafe-inline' and loads nothing from another origin", async ({ page }) => {

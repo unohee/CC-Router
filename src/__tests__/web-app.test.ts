@@ -66,9 +66,12 @@ describe("web app route", () => {
 
   it("answers a missing asset with 404 instead of letting it reach the proxy", async () => {
     const base = await serve(app => mountWebApp(app, bundle()));
-    const res = await fetch(`${base}${WEB_ASSETS_PATH}/assets/nope.js`);
-    expect(res.status).toBe(404);
-    expect(await res.text()).not.toContain("fell through");
+    for (const path of ["/assets/nope.js", "/fonts/missing.woff2", "/"]) {
+      const res = await fetch(`${base}${WEB_ASSETS_PATH}${path}`);
+      expect(res.status, path).toBe(404);
+      // Unauthenticated route: the body names nothing about the host (no stack, no install path).
+      expect(await res.text(), path).toBe("not found\n");
+    }
   });
 
   it("says the bundle is not built rather than serving nothing", async () => {
