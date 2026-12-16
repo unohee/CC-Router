@@ -116,7 +116,7 @@
                       <p class="m-0 flex flex-wrap items-baseline justify-between gap-x-3 text-[13px]">
                         <span class="font-medium">{r.id}</span>
                         <span class={cn(r.runsOut !== "lasts to reset" && "font-medium text-watch-ink")}>
-                          {#if r.runsOut !== "lasts to reset"}<span aria-hidden="true">▲ </span>runs out {/if}{r.runsOut}
+                          {#if r.runsOut !== "lasts to reset"}<span aria-hidden="true">{"▲ "}</span>{"runs out "}{/if}{r.runsOut}
                         </span>
                       </p>
                       <dl class="mt-1 grid grid-cols-2 gap-x-3 gap-y-1 text-[12px] sm:grid-cols-3">
@@ -158,7 +158,7 @@
                         <td class="text-right tabular-nums">{r.resets}</td>
                         <td class="text-right tabular-nums">{r.unused}</td>
                         <td class={cn("text-right tabular-nums", r.loud && "att font-medium text-watch-ink")}>
-                          {#if r.loud}<span aria-hidden="true">▲ </span>{/if}{r.stranded}
+                          {#if r.loud}<span aria-hidden="true">{"▲ "}</span>{/if}{r.stranded}
                         </td>
                       </tr>
                     {/each}

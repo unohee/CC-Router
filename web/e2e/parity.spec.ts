@@ -139,6 +139,8 @@ test("diagnostics start folded with the summary in view, and remember the viewer
   ]);
   await page.locator("#opsdet > summary").click();
   await expect(page.locator("#focard")).toBeVisible();
+  await expect(page.locator("#supbody li").first()).toContainText(/▲ runs out 7d in \d+h/);
+  await expect(page.locator("#outbody .att")).toHaveText("▲ 2.5 h");
   await expect.poll(() => page.evaluate(k => localStorage.getItem(k), OPEN_KEY)).toBe("1");
   await page.reload();
   await expect(page.locator("#focard")).toBeVisible();
