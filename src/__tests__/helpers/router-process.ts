@@ -1,40 +1,75 @@
 import type { ChildProcess } from "node:child_process";
-import { createServer } from "node:net";
+import { createSocket, type Socket as UdpSocket } from "node:dgram";
+import { connect, createServer, type Socket } from "node:net";
 
 /**
- * Ports for routers spawned as child processes, drawn below the kernel's ephemeral range
- * (Linux 32768–60999, macOS and Windows 49152–65535).
+ * Ports for routers spawned as child processes, handed out once per host while the
+ * claiming process lives.
  *
- * The old way, listen(0) → read the port → close → hand it to the child, races everything
- * else that takes ephemeral ports in the meantime: other workers' listen(0) and every
- * outgoing connection's local port, which also blocks a later bind on that address. Under
- * load that lost a few times per full run (EADDRINUSE from the child). Nothing allocates in
- * this range on its own, so only an explicit, still-bound user can collide, and the bind
- * check below catches that one. The start is random, not keyed to a worker id, because
- * separate test runs on the same host share the range.
+ * The range sits below the kernel's ephemeral range (Linux 32768–60999, macOS and
+ * Windows 49152–65535), so no listen(0) or outgoing connection takes a port between
+ * the pick and the child's bind, and below Kubernetes' NodePort range (30000–32767).
+ * A NAT rule can send loopback connections for a port elsewhere while nothing local
+ * listens on it, so a bind there succeeds and the test's requests reach another
+ * server: on a k3s host, 30081–30084 answered with a SOCKS5 refusal (05 FF). Any
+ * redirect, in this range or not, fails the self-connect check.
+ *
+ * Test workers are separate processes, and other test runs share the host. A claim is a
+ * UDP socket bound to the same number: the bind is atomic across processes, it does not
+ * occupy the TCP port the router needs, and the kernel drops it when the claimer exits.
  */
-const ROUTER_PORT_LOW = 20_000;
-const ROUTER_PORT_HIGH = 32_000;
-const handedOut = new Set<number>();
+export const ROUTER_PORTS = { low: 20_000, high: 30_000 } as const;
+const SELF_CONNECT_MS = 3_000;
+const claims: UdpSocket[] = [];
 
-function canBind(port: number): Promise<boolean> {
+function claim(port: number): Promise<UdpSocket | null> {
   return new Promise(resolve => {
-    const s = createServer();
-    s.once("error", () => resolve(false));
-    s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
+    const socket = createSocket("udp4");
+    socket.once("error", () => { socket.close(); resolve(null); });
+    socket.bind({ port, address: "127.0.0.1", exclusive: true }, () => { socket.unref(); resolve(socket); });
   });
 }
 
-export async function routerPort(): Promise<number> {
-  for (let i = 0; i < 500; i++) {
-    const port = ROUTER_PORT_LOW + Math.floor(Math.random() * (ROUTER_PORT_HIGH - ROUTER_PORT_LOW));
-    if (handedOut.has(port)) continue;
-    if (await canBind(port)) {
-      handedOut.add(port);
+function reachesItself(port: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const server = createServer();
+    let client: Socket | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      client?.destroy();
+      server.close(() => resolve(ok));
+    };
+    server.on("connection", accepted => {
+      if (accepted.remotePort === client?.localPort) settle(true);
+      else accepted.destroy();
+    });
+    server.once("error", () => { settled = true; resolve(false); });
+    server.listen(port, "127.0.0.1", () => {
+      client = connect({ host: "127.0.0.1", port });
+      client.once("error", () => settle(false));
+      timer = setTimeout(() => settle(false), SELF_CONNECT_MS);
+    });
+  });
+}
+
+export async function routerPort(range: { low: number; high: number } = ROUTER_PORTS): Promise<number> {
+  const size = range.high - range.low;
+  const start = Math.floor(Math.random() * size);
+  for (let i = 0; i < size; i++) {
+    const port = range.low + (start + i) % size;
+    const held = await claim(port);
+    if (!held) continue;
+    if (await reachesItself(port)) {
+      claims.push(held);
       return port;
     }
+    held.close();
   }
-  throw new Error(`no bindable port in ${ROUTER_PORT_LOW}–${ROUTER_PORT_HIGH}`);
+  throw new Error(`no usable port in ${range.low}–${range.high - 1}`);
 }
 
 /**
