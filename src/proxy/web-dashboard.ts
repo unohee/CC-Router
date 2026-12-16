@@ -503,9 +503,8 @@ const SCRIPT = String.raw`
   function overageSpent(a) {
     var rl = a && a.rateLimits;
     if (!rl) return false;
-    if (rl.overageStatus !== "allowed" && rl.overageStatus !== "rejected") return false;
-    if (rl.claim === "seven_day_overage_included") return true;
-    return (isNum(rl.sevenDayUtil) && rl.sevenDayUtil >= 1) || (rl.fiveHourReported !== false && isNum(rl.fiveHourUtil) && rl.fiveHourUtil >= 1);
+    return (isNum(rl.sevenDayUtil) && rl.sevenDayUtil >= 1)
+      || (rl.fiveHourReported !== false && isNum(rl.fiveHourUtil) && rl.fiveHourUtil >= 1);
   }
   function accountStatus(a) {
     if (overageSpent(a) && !S.allowOverageCredits) {

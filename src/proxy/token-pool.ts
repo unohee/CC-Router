@@ -157,18 +157,23 @@ function isUsable(a: Account): boolean {
  * The account's included quota is spent, so its next request would be billed to
  * paid extra usage rather than to the plan.
  *
- * Upstream says so two ways: the representative claim names
- * `seven_day_overage_included`, or a window sits at 100% while the response
- * carries an overage state (`anthropic-ratelimit-unified-overage-status`). The
- * second is what matters when the organisation has overage enabled — the plan
- * quota is gone and the request is accepted and charged to credit. A reading
- * without an overage state (an older one, or a plan that reports none) never
- * blocks, so behaviour is unchanged where the signal is absent.
+ * Read from the utilization every response repeats: a window at 100% that has
+ * not reset is exhausted. That is the only signal the router sees for the case
+ * that matters — a request *served* from extra usage comes back 200 with
+ * `7d-utilization: 1.0`, and a router that reacts only to 429s keeps spending
+ * credit as long as overage is enabled.
+ *
+ * The `seven_day_overage_included` 429 is deliberately NOT read here: it is
+ * model-scoped (Fable), and the pool already holds it as a per-family cooldown
+ * (model-cooldown.ts). Reading it account-wide refused Sonnet and Opus on the
+ * same seat, which is exactly what that scoping exists to prevent.
+ *
+ * The pool sweeps a window whose reset has passed to 0 before asking, so a
+ * stale 100% never blocks; a seat that reports no 5-hour window
+ * (`fiveHourReported === false`) is not read as spent on that window.
  */
 function overageExhausted(a: Account): boolean {
   const r = a.rateLimits;
-  if (r.overageStatus !== "rejected" && r.overageStatus !== "allowed") return false;
-  if (r.claim === "seven_day_overage_included") return true;
   if (r.sevenDayUtil >= 1) return true;
   return r.fiveHourReported !== false && r.fiveHourUtil >= 1;
 }
@@ -267,7 +272,7 @@ export class TokenPool {
       // Every seat that could serve has spent its included quota. Refuse rather
       // than reach for one: the point of the reserve is that extra-usage credit
       // is spent by the operator, not by a request the router routed.
-      const spentOnly = notBlocked.filter(a => isUsable(a) && this.overageBlocked(a));
+      const spentOnly = notBlocked.filter(a => a.enabled && this.overageBlocked(a));
       if (spentOnly.length > 0) throw new NoAvailableAccountError(overageRetryAfter(spentOnly, model));
 
       const capBypassable = notBlocked.filter(a => !this.overageBlocked(a));

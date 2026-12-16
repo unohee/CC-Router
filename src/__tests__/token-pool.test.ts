@@ -738,8 +738,12 @@ describe("TokenPool — overage (extra usage) credit", () => {
     expect(() => pool.getNext("claude-sonnet-5-5")).toThrow(NoAvailableAccountError);
   });
 
-  it("does the same when overage is rejected (no credit would be spent, but the plan is out)", () => {
-    expect(() => new TokenPool([spent("rejected")]).getNext("claude-sonnet-5-5")).toThrow(NoAvailableAccountError);
+  it("does not read a model-scoped overage claim as an account-wide block", () => {
+    // A Fable 429 carries seven_day_overage_included while the weekly reading is
+    // still under 100%: Sonnet and Opus on that seat must stay servable.
+    const a = makeAccount("fable-sent");
+    a.rateLimits = { ...a.rateLimits, status: "allowed", claim: "seven_day_overage_included", sevenDayUtil: 0.61, overageStatus: "allowed" };
+    expect(new TokenPool([a]).getNext("claude-sonnet-5-5").id).toBe("fable-sent");
   });
 
   it("still routes to a seat with plan quota left even while overage is reported", () => {
@@ -748,10 +752,18 @@ describe("TokenPool — overage (extra usage) credit", () => {
     expect(new TokenPool([a]).getNext("claude-sonnet-5-5").id).toBe("ok");
   });
 
-  it("ignores a reading with no overage state, as before this rule", () => {
-    const a = makeAccount("old");
-    a.rateLimits = { ...a.rateLimits, status: "allowed", sevenDayUtil: 1 };
-    expect(new TokenPool([a]).getNext("claude-sonnet-5-5").id).toBe("old");
+  it("counts a spent window even when the reading carries no overage state", () => {
+    // A 200 served from extra usage looks like this; nothing else in the router
+    // would notice, and every further request keeps spending credit.
+    const a = makeAccount("served");
+    a.rateLimits = { ...a.rateLimits, status: "allowed", sevenDayUtil: 1, sevenDayReset: Math.floor(Date.now() / 1000) + 3600 };
+    expect(() => new TokenPool([a]).getNext("claude-sonnet-5-5")).toThrow(NoAvailableAccountError);
+  });
+
+  it("does not read a seat with no reported 5-hour window as spent", () => {
+    const a = makeAccount("no-5h");
+    a.rateLimits = { ...a.rateLimits, status: "allowed", fiveHourReported: false, sevenDayUtil: 0.3 };
+    expect(new TokenPool([a]).getNext("claude-sonnet-5-5").id).toBe("no-5h");
   });
 
   it("admits the seat when the operator opts in", () => {
