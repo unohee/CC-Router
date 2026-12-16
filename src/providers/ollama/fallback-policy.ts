@@ -19,11 +19,15 @@ import type { OllamaDailyBudgetConfig, OllamaBudgetVerdict } from "./daily-budge
 export const OLLAMA_DEFAULT_BASE_URL = "https://ollama.com";
 export const OLLAMA_DEFAULT_API_KEY_ENV = "OLLAMA_API_KEY";
 export const OLLAMA_DEFAULT_MIN_WAIT_SECONDS = 900;
-// Compared against estimatePromptTokens, which counts bytes / 2 and so reads
-// roughly twice the real token count for a Claude Code request (measured:
-// ~388K estimated for 198,654 real input tokens). 1M therefore admits real
-// conversations up to about half that; lower it for small-context models.
-export const OLLAMA_DEFAULT_CONTEXT_TOKENS = 1_048_576;
+// Compared against estimatePromptTokens, which divides body bytes by
+// BYTES_PER_TOKEN (3.6). Measured 2026-12-16 against ollama.com's own usage for
+// Claude Code-like bodies (half Korean prose, half code): about 5.4 bytes per
+// token, so the estimate runs ~1.5x the real count and a 1M-token wall reads as
+// ~1.59M. The 1M-context models (deepseek-v4.1-flash, ergo) accept up to about
+// 1.0M tokens and refuse past it; 1,600,000 estimate units therefore admits a
+// conversation up to the wall, and a request the model would refuse is still
+// caught here first. Lower it for smaller-context models.
+export const OLLAMA_DEFAULT_CONTEXT_TOKENS = 1_600_000;
 
 /** OllamaFallbackConfig with every default applied. */
 export interface ResolvedOllamaFallbackConfig {
@@ -155,7 +159,7 @@ export function resolveOpenGatewayFallbackConfig(
     baseUrl: raw.baseUrl ?? OPENGATEWAY_DEFAULT_BASE_URL,
     apiKeyEnv: raw.apiKeyEnv ?? OPENGATEWAY_DEFAULT_API_KEY_ENV,
     minWaitSeconds: raw.minWaitSeconds ?? 0,
-    contextTokens: raw.contextTokens ?? 1_048_576,
+    contextTokens: raw.contextTokens ?? OLLAMA_DEFAULT_CONTEXT_TOKENS,
   });
 }
 

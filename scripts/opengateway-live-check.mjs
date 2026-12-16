@@ -40,8 +40,8 @@ let failed = false;
 try {
   for (let i = 0; i < 60 && !logs.includes("OpenGateway fallback"); i++) await sleep(500);
   const hdr = { "content-type": "application/json", "anthropic-version": "2023-06-01", "x-claude-code-session-id": "0123456789abcdef" };
-  const send = (model, stream) => fetch(`${base}/v1/messages`, { method: "POST", headers: hdr, signal: AbortSignal.timeout(60000),
-    body: JSON.stringify({ model, max_tokens: 200, stream, messages: [{ role: "user", content: "Reply with exactly: pong" }] }) });
+  const send = (model, stream, content = "Reply with exactly: pong") => fetch(`${base}/v1/messages`, { method: "POST", headers: hdr, signal: AbortSignal.timeout(600000),
+    body: JSON.stringify({ model, max_tokens: 200, stream, messages: [{ role: "user", content }] }) });
   const first = await send("claude-sonnet-4-6", false);   // upstream 429 cools the only seat
   console.log("seat-blocking request ->", first.status);
   await sleep(500);
@@ -52,6 +52,13 @@ try {
     console.log(`${model} stream=${stream} -> ${r.status} text=${JSON.stringify(text.slice(0, 60))} thinkingBlocks=${/"type":\s*"(redacted_)?thinking"/.test(t)}`);
     if (!ok || !text) failed = true;
   }
+  // A near-wall conversation (~850K real tokens) must still be admitted: the
+  // ceiling is in estimate units, and the estimate runs ~1.5x the real count.
+  const filler = ("The router falls back to another provider when every seat is blocked. " + "\n").repeat(80);
+  const big = await send("claude-sonnet-4-6", false, filler.repeat(Math.ceil(4_600_000 / filler.length)) + "\nReply with exactly: pong");
+  const bigText = await big.text();
+  console.log(`big-context (~4.6MB body) -> ${big.status} text=${JSON.stringify((bigText.match(/"text":"([^"]*)"/) ?? [])[1] ?? "").slice(0, 40)}`);
+  if (big.status !== 200) failed = true;
   const h = await (await fetch(`${base}/cc-router/health`)).json();
   const og = h.opengatewayFallback, ol = h.ollamaFallback;
   // Ollama Cloud answers first when configured; OpenGateway is the one behind it.
@@ -60,7 +67,7 @@ try {
   console.log("health:", JSON.stringify({ first: firstProvider, requests: fb?.requests, errors: fb?.errors, serving: fb?.serving,
     credits: og?.credits?.balanceUsd, ollamaBalance: ol?.quota?.balance }));
   console.log("routed:", (logs.match(/(OPENGATEWAY|OLLAMA) → \S+/g) ?? []).join(" | "));
-  if (!fb || fb.requests < 3 || fb.errors) failed = true;
+  if (!fb || fb.requests < 4 || fb.errors) failed = true;
   // Token and model usage must be recorded under the answering fallback's provider.
   const u = await (await fetch(`${base}/cc-router/usage-history`)).json();
   const rows = (u.models?.rows ?? []).filter(r => r.provider === firstProvider);
