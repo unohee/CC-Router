@@ -373,6 +373,11 @@ export interface ProxyConfig {
      *  hands its pinned ones to an account with room — only while one exists.
      *  Opt-in: absent, or outside (0, 1), keeps placement as it was. */
     softCapUtil?: number;
+    /** Allow a seat's paid extra-usage (overage) credit to answer requests
+     *  once its included quota is spent. Default false: the router refuses
+     *  (relaying the seat's 429 / falling back) instead, so extra usage is only
+     *  ever spent from a client talking to Anthropic directly. */
+    allowOverageCredits?: boolean;
     /** Weekly pacing: prefer seats spending their 7-day window no faster than
      *  the week elapses. Opt-in: off unless `enabled` is true. */
     weeklyPace?: { enabled?: boolean; slack?: number; migrateAhead?: number; fiveHour?: boolean; fiveHourSlack?: number };
@@ -485,6 +490,11 @@ export function getCapacityWeights(): Record<string, unknown> | undefined {
 export function parseCapacityWeights(routing: ProxyConfig["routing"] | undefined): Record<string, unknown> | undefined {
   const w = routing?.balance?.capacityWeight;
   return w && typeof w === "object" && !Array.isArray(w) ? w : undefined;
+}
+
+/** Whether the router may spend seats' overage (extra usage) credit. */
+export function getAllowOverageCredits(): boolean {
+  return readConfig().routing?.allowOverageCredits === true;
 }
 
 /** `getSoftCapUtil` on a given `routing` block, for callers that hold one. */

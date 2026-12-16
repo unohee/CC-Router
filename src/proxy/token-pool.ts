@@ -54,6 +54,9 @@ function retryAfterSeconds(a: Account, model?: string, now = Date.now()): number
   if (a.rateLimits.status === "rate_limited" && reset > nowSec) {
     blockedUntil = Math.max(blockedUntil, reset * 1000);
   }
+  // Upstream answered "allowed" while the plan window is spent: the only wait
+  // that helps is that window's reset.
+  if (overageExhausted(a) && reset > nowSec) blockedUntil = Math.max(blockedUntil, reset * 1000);
   if (blockedUntil <= now) return 60;
   return Math.max(1, Math.ceil((blockedUntil - now) / 1000));
 }
@@ -150,6 +153,41 @@ function isUsable(a: Account): boolean {
   return a.enabled && !overUserCap(a);
 }
 
+/**
+ * The account's included quota is spent, so its next request would be billed to
+ * paid extra usage rather than to the plan.
+ *
+ * Read from the utilization every response repeats: a window at 100% that has
+ * not reset is exhausted. That is the only signal the router sees for the case
+ * that matters — a request *served* from extra usage comes back 200 with
+ * `7d-utilization: 1.0`, and a router that reacts only to 429s keeps spending
+ * credit as long as overage is enabled.
+ *
+ * The `seven_day_overage_included` 429 is deliberately NOT read here: it is
+ * model-scoped (Fable), and the pool already holds it as a per-family cooldown
+ * (model-cooldown.ts). Reading it account-wide refused Sonnet and Opus on the
+ * same seat, which is exactly what that scoping exists to prevent.
+ *
+ * The pool sweeps a window whose reset has passed to 0 before asking, so a
+ * stale 100% never blocks; a seat that reports no 5-hour window
+ * (`fiveHourReported === false`) is not read as spent on that window.
+ */
+function overageExhausted(a: Account): boolean {
+  const r = a.rateLimits;
+  if (r.sevenDayUtil >= 1) return true;
+  return r.fiveHourReported !== false && r.fiveHourUtil >= 1;
+}
+
+/** Seconds until the spent included window returns, never less than 1. */
+function overageRetryAfter(accounts: Account[], model: string | undefined, now = Date.now()): number {
+  const nowSec = Math.floor(now / 1000);
+  return Math.min(...accounts.map(a => {
+    const reset = limitingReset(a);
+    const untilMs = Math.max(cooldownDeadline(a, model), reset > nowSec ? reset * 1000 : 0);
+    return untilMs > now ? Math.max(1, Math.ceil((untilMs - now) / 1000)) : 60;
+  }));
+}
+
 export interface AccountPatch {
   enabled?: boolean;
   sessionLimitPercent?: number;
@@ -160,8 +198,19 @@ export class TokenPool {
   private accounts: Account[];
   private currentIndex = 0;
 
-  constructor(accounts: Account[]) {
+  /** Keep a request off paid extra usage: a seat whose included quota is spent
+   *  is not routed to, and the client is refused instead. On by default;
+   *  `routing.allowOverageCredits: true` turns it off. */
+  private readonly reserveOverageCredits: boolean;
+
+  constructor(accounts: Account[], opts: { allowOverageCredits?: boolean } = {}) {
     this.accounts = accounts;
+    this.reserveOverageCredits = opts.allowOverageCredits !== true;
+  }
+
+  /** True when this pool must not route `a`'s next request to extra usage. */
+  private overageBlocked(a: Account): boolean {
+    return this.reserveOverageCredits && overageExhausted(a);
   }
 
   /**
@@ -213,17 +262,24 @@ export class TokenPool {
       // production, where the same account received every retry after both
       // accounts had returned 429.
       const notBlocked = healthy.filter(a => !needsRelogin(a) && isNotBlocked(a, model) && !this.excludedFor(a, model));
-      const healthyUsable = notBlocked.filter(isUsable);
+      const healthyUsable = notBlocked.filter(a => isUsable(a) && !this.overageBlocked(a));
       if (healthyUsable.length > 0) {
         return this.markSelected(healthyUsable.reduce((best, a) =>
           earliestReset(a) < earliestReset(best) ? a : best
         ));
       }
 
-      if (notBlocked.length > 0) {
+      // Every seat that could serve has spent its included quota. Refuse rather
+      // than reach for one: the point of the reserve is that extra-usage credit
+      // is spent by the operator, not by a request the router routed.
+      const spentOnly = notBlocked.filter(a => a.enabled && this.overageBlocked(a));
+      if (spentOnly.length > 0) throw new NoAvailableAccountError(overageRetryAfter(spentOnly, model));
+
+      const capBypassable = notBlocked.filter(a => !this.overageBlocked(a));
+      if (capBypassable.length > 0) {
         // All non-blocked accounts are over a user cap. Limits are advisory;
         // use the soonest reset rather than hammering a cooling account.
-        const fallback = this.markSelected(notBlocked.reduce((best, a) =>
+        const fallback = this.markSelected(capBypassable.reduce((best, a) =>
           earliestReset(a) < earliestReset(best) ? a : best
         ));
         if (this.onCapBypass) this.onCapBypass(fallback);
@@ -287,7 +343,7 @@ export class TokenPool {
     if (!a) return false;
     clearExpiredCooldown(a, this.onCooldownExpired);
     return a.healthy && needsRelogin(a) && a.tokens.expiresAt > Date.now() && isNotBlocked(a, model)
-      && !this.excludedFor(a, model);
+      && !this.overageBlocked(a) && !this.excludedFor(a, model);
   }
 
   /**
@@ -308,7 +364,7 @@ export class TokenPool {
     // respect.
     const cooling = isCooling(a, model);
     return a.healthy && !needsRelogin(a) && !cooling && a.rateLimits.status !== "rate_limited" && isUsable(a)
-      && !this.excludedFor(a, model);
+      && !this.overageBlocked(a) && !this.excludedFor(a, model);
   }
 
   /**
@@ -331,9 +387,12 @@ export class TokenPool {
     if (this.canRetain(id, model)) return { kind: "none" };
 
     const nowSec = Math.floor(Date.now() / 1000);
+    // A spent included quota has a deadline too: its window's reset. Without
+    // it a session would be moved off a seat it only has to wait out.
     const hasDeadline =
       cooldownDeadline(a, model) > Date.now() ||
-      (a.rateLimits.status === "rate_limited" && limitingReset(a) > nowSec);
+      (a.rateLimits.status === "rate_limited" && limitingReset(a) > nowSec) ||
+      (this.overageBlocked(a) && limitingReset(a) > nowSec);
     // A deadline is what makes waiting a real option. An account that is
     // rate_limited with no reset in its headers is indistinguishable from one
     // that is simply unavailable, so it reads as indefinite rather than as a
@@ -344,7 +403,7 @@ export class TokenPool {
 
   private isAvailable(a: Account, model?: string): boolean {
     return a.healthy && !needsRelogin(a) && !a.busy && !isCooling(a, model) && a.rateLimits.status !== "rate_limited" && isUsable(a)
-      && !this.excludedFor(a, model);
+      && !this.overageBlocked(a) && !this.excludedFor(a, model);
   }
 
   /**
@@ -405,7 +464,13 @@ export class TokenPool {
     for (const a of this.accounts) clearExpiredCooldown(a, this.onCooldownExpired);
     const healthy = this.accounts.filter(a => a.healthy);
     if (healthy.length === 0) return 0;
-    if (healthy.some(a => isNotBlocked(a, model))) return 0;
+    // A seat held back only because its plan quota is spent is not "waitable at
+    // 0s": the client's next request would be refused again. Report its reset
+    // so the fallback decision sees a blocked pool.
+    const servable = (a: Account) => isNotBlocked(a, model) && !this.overageBlocked(a);
+    if (healthy.some(servable)) return 0;
+    const spent = healthy.filter(a => isNotBlocked(a, model) && this.overageBlocked(a));
+    if (spent.length > 0) return overageRetryAfter(spent, model);
     return blockedPoolRetryAfter(healthy, model);
   }
 

@@ -422,7 +422,7 @@ const SCRIPT = String.raw`
 (function () {
   "use strict";
   var POLL_MS = 3000, LOG_ROWS = 20;
-  var S = { skew: 0, okAt: 0, data: null, sev: null, verdictText: "", showAll: false, timer: 0, inflight: false, failing: false };
+  var S = { skew: 0, okAt: 0, data: null, sev: null, verdictText: "", showAll: false, timer: 0, inflight: false, failing: false, allowOverageCredits: false };
   var nf = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 
   function $(id) { return document.getElementById(id); }
@@ -498,7 +498,18 @@ const SCRIPT = String.raw`
     for (var i = 0; i < list.length; i++) if (list[i].id === a.id) return list[i];
     return null;
   }
+  // The router keeps a seat whose included quota is spent off the rotation
+  // (server.ts: TokenPool reserve) so requests are never billed to extra usage.
+  function overageSpent(a) {
+    var rl = a && a.rateLimits;
+    if (!rl) return false;
+    return (isNum(rl.sevenDayUtil) && rl.sevenDayUtil >= 1)
+      || (rl.fiveHourReported !== false && isNum(rl.fiveHourUtil) && rl.fiveHourUtil >= 1);
+  }
   function accountStatus(a) {
+    if (overageSpent(a) && !S.allowOverageCredits) {
+      return { tone: "warn", glyph: "▲", text: "plan quota spent — extra usage held" };
+    }
     var s = accountSeverity(a);
     if (!s) return { tone: "muted", glyph: "?", text: "no verdict" };
     var text = STATE_TEXT[s.state] || s.state;
@@ -726,6 +737,7 @@ const SCRIPT = String.raw`
     // Counted by the same rule as the Status column. The server's own healthy
     // flag stays true through a cooldown (that lives in coolingUntil), so counting
     // it would say "5 of 5" over a row that is visibly resting.
+    S.allowOverageCredits = h.allowOverageCredits !== false;
     var okCount = h.accounts.filter(function (a) { return accountStatus(a).tone === "good"; }).length;
     $("accsum").textContent = okCount + " of " + h.accounts.length
       + (h.ollamaFallback && h.ollamaFallback.enabled ? " subscription accounts ok" : " ok");

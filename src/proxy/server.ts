@@ -15,7 +15,7 @@ import { CompactAskGuard, expensiveMove } from "./session-migration.js";
 import { SessionContextTracker } from "./session-context-tracker.js";
 import { writeEndpoint, removeEndpoint } from "../config/endpoint.js";
 import { needsRefresh, refreshAccountToken, refreshAfterRejection, saveAccounts, startRefreshLoop } from "./token-refresher.js";
-import { loadAccounts, loadOpenAIAccounts, saveOpenAIAccounts, accountsFileExists, readAccountsFromPath, readConfig, writeConfig, serialize, readSessionAssignments, writeSessionAssignments, getProxyRequestTimeoutMs, getThrottleConfig, getSoftCapUtil, getWeeklyPace, getBalanceRules, getCapacityWeights, getGovernorConfig, getFailoverEnabled, migrateLegacyAccountProviders, setProviderAccountsEnabled, setAsideUnloadedAnthropicAccounts } from "../config/manager.js";
+import { loadAccounts, loadOpenAIAccounts, saveOpenAIAccounts, accountsFileExists, readAccountsFromPath, readConfig, writeConfig, serialize, readSessionAssignments, writeSessionAssignments, getProxyRequestTimeoutMs, getThrottleConfig, getSoftCapUtil, getAllowOverageCredits, getWeeklyPace, getBalanceRules, getCapacityWeights, getGovernorConfig, getFailoverEnabled, migrateLegacyAccountProviders, setProviderAccountsEnabled, setAsideUnloadedAnthropicAccounts } from "../config/manager.js";
 import { admissionLimit, createThrottleGate } from "./throttle.js";
 import { isShortRequest } from "./short-request.js";
 import type { ThrottleGate } from "./throttle.js";
@@ -368,7 +368,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     process.exit(1);
   }
 
-  const pool = new TokenPool(accounts);
+  // Over extra-usage credit is spent by the operator's own Claude clients, not
+  // by the router: a seat whose included quota is spent is refused here unless
+  // `routing.allowOverageCredits` says otherwise.
+  const pool = new TokenPool(accounts, { allowOverageCredits: getAllowOverageCredits() });
 
   // Cooldowns and last readings from before the restart (account-state.ts), so
   // an account that was exhausted is routed around instead of tried again.
@@ -956,6 +959,10 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       totalInputTokens: stats.totalInputTokens,
       totalOutputTokens: stats.totalOutputTokens,
       accounts: accountViews,
+      // Whether the router may spend a seat's extra-usage credit once its plan
+      // quota is spent (routing.allowOverageCredits). The dashboard reads it to
+      // say why a spent seat is being held back.
+      allowOverageCredits: getAllowOverageCredits(),
       recentLogs: stats.getRecentLogs(50),
       // The last hour's latency and error figures. The 50 rows above cover
       // minutes on a busy pool, too few for a p95.
