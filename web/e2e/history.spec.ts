@@ -58,13 +58,16 @@ test("switches the measure without a new request, and the range with one", async
 
 test("drops an answer for a range the viewer has already left", async ({ page }) => {
   await openState(page, "healthy");
+  let held = 0;
   await page.route("**/cc-router/usage-series?range=7d*", async route => {
+    held++;
     await new Promise(r => setTimeout(r, 1500));
     await route.continue();
   });
   await page.locator("#range-7d").click();
   await page.locator("#range-24h").click();
   await page.waitForTimeout(2500);
+  expect(held, "the 7d answer was held back").toBeGreaterThanOrEqual(1);
   await expect(page.locator("#range-24h")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator("#acttot")).toContainText("Last 24 hours");
   await expect(page.locator("#actstate")).toHaveCount(0);
@@ -165,4 +168,36 @@ test("no text is smaller than 12 px (audit F-15)", async ({ page }) => {
     return out;
   });
   expect(small).toEqual([]);
+});
+
+test("gates hold on the other views too: a week of hours, and the table open over twelve models", async ({ page }) => {
+  const watch = await openState(page, "healthy", "many");
+  await page.locator("#range-7d").click();
+  await expect(page.locator("#acttot")).toContainText("Last 7 days");
+  await page.locator("#acttable").click();
+  await expect(page.locator("#acttablewrap tbody tr")).toHaveCount(168);
+  await expectGates(page, watch);
+  await page.locator("#acttablewrap").focus();
+  await expect(page.locator("#acttablewrap")).toBeFocused();
+});
+
+test("puts a hostile model name in the page as text, never as markup", async ({ page }) => {
+  const evil = "<img src=x onerror=alert(1)>";
+  const dialogs: string[] = [];
+  page.on("dialog", d => { dialogs.push(d.message()); void d.dismiss(); });
+  await page.route("**/cc-router/usage-history*", async route => {
+    const body = await (await route.fetch()).json();
+    body.models.rows[0].model = evil;
+    await route.fulfill({ json: body });
+  });
+  await page.route("**/cc-router/usage-series*", async route => {
+    const body = await (await route.fetch()).json();
+    body.series[0].model = evil;
+    await route.fulfill({ json: body });
+  });
+  await openState(page, "healthy");
+  await expect(page.locator("#mlist")).toContainText(evil);
+  await expect(page.locator("#actlegend")).toContainText(evil);
+  await expect(page.locator("#usage img")).toHaveCount(0);
+  expect(dialogs).toEqual([]);
 });

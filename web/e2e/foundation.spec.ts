@@ -111,3 +111,13 @@ test("the page is served under a CSP without 'unsafe-inline' and loads nothing f
   await expect(page.locator("#strip")).toBeVisible();
   expect([...origins]).toEqual([new URL(page.url()).origin]);
 });
+
+test("ages on screen run on this machine's clock even when the router's clock is ahead", async ({ page }) => {
+  await page.route("**/cc-router/health", async route => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, headers: { ...res.headers(), date: new Date(Date.now() + 90_000).toUTCString() } });
+  });
+  await openState(page, "healthy");
+  await page.waitForTimeout(1500);
+  await expect(page.locator("#updated")).toHaveText(/^updated [0-9]s ago$/);
+});

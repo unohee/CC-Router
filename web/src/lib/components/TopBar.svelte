@@ -13,5 +13,5 @@
       <p class="m-0 text-[13px] text-muted-foreground">{meta}</p>
     </div>
   </div>
-  <p class="m-0 text-[12px] text-muted-foreground" aria-live="off">{updated}</p>
+  <p id="updated" class="m-0 text-[12px] text-muted-foreground" aria-live="off">{updated}</p>
 </header>

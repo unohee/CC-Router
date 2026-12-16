@@ -24,10 +24,10 @@
 </script>
 
   <div class="mx-auto flex max-w-[1440px] flex-col gap-4 px-4 pt-6 pb-12 md:px-6">
-    <TopBar meta={health.data ? headerMeta(health.data) : "Connecting…"} updated={updatedText(health.okAt, health.now)} />
+    <TopBar meta={health.data ? headerMeta(health.data) : "Connecting…"} updated={updatedText(health.okAt, health.localNow)} />
 
     {#if health.failure}
-      <OutageBanner reason={outageReason(health.failure)} age={outageAge(health.okAt, health.now)} />
+      <OutageBanner reason={outageReason(health.failure)} age={outageAge(health.okAt, health.localNow)} />
     {:else if health.data}
       <StatusStrip view={stripView(sev)} />
     {/if}
@@ -37,6 +37,6 @@
         <AccountsCard view={accounts} />
         <p id="since" class="m-0 max-w-[70ch] text-[12px] text-muted-foreground">{sinceLine(health.data)}</p>
       {/if}
-      <TokenUsage {history} {activity} now={health.now} />
+      <TokenUsage {history} {activity} now={health.localNow} />
     </main>
   </div>

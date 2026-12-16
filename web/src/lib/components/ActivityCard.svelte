@@ -155,7 +155,8 @@
           </Button>
         </div>
         {#if table}
-          <div id="acttablewrap" class="overflow-x-auto rounded-md border border-border">
+          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+          <div id="acttablewrap" class="overflow-x-auto rounded-md border border-border focus-visible:outline-2 focus-visible:outline-ring" tabindex="0" role="region" aria-label="Activity as a table, scrolls sideways">
             <table class="w-full border-collapse text-[13px]">
               <caption class="sr-only">Activity per {d.step}, {activity.metric === "requests" ? "requests" : activity.metric === "output" ? "output tokens" : "all tokens"}, newest first</caption>
               <thead>

@@ -35,6 +35,19 @@ test "$healthy" -ge 1 || fail "no healthy account"
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/cc-router/dashboard")
 test "$code" = 200 || fail "dashboard answered $code"
 
+# The rebuilt dashboard: its page, the bundle it references, and a CSP without 'unsafe-inline'.
+next_headers=$(mktemp)
+next_page=$(curl -sf --max-time 10 -D "$next_headers" "$base/cc-router/next") || { rm -f "$next_headers"; fail "/cc-router/next did not answer 200"; }
+next_csp=$(grep -i '^content-security-policy:' "$next_headers" | tr -d '\r')
+rm -f "$next_headers"
+printf '%s' "$next_page" | grep -q 'name="cc-router-dashboard"' || fail "/cc-router/next lacks the dashboard marker"
+test -n "$next_csp" || fail "/cc-router/next has no CSP"
+case "$next_csp" in *unsafe-inline*) fail "/cc-router/next CSP allows 'unsafe-inline'" ;; esac
+next_asset=$(printf '%s' "$next_page" | sed -n 's#.*src="\(/cc-router/ui/assets/[^"]*\.js\)".*#\1#p' | head -1)
+test -n "$next_asset" || fail "/cc-router/next references no script asset"
+code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base$next_asset")
+test "$code" = 200 || fail "$next_asset answered $code"
+
 secret=$(node -e '
   const c = JSON.parse(require("fs").readFileSync(require("os").homedir() + "/.cc-router/config.json", "utf8"));
   console.log((c.client && c.client.remoteSecret) || c.proxySecret || "");')
