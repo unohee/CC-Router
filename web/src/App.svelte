@@ -2,15 +2,21 @@
   import AccountsCard from "$lib/components/AccountsCard.svelte";
   import OutageBanner from "$lib/components/OutageBanner.svelte";
   import StatusStrip from "$lib/components/StatusStrip.svelte";
+  import TokenUsage from "$lib/components/TokenUsage.svelte";
   import TopBar from "$lib/components/TopBar.svelte";
   import { accountsView } from "$lib/model/accounts";
   import { validPerf, validSeverity } from "$lib/model/health";
   import { headerMeta, outageAge, outageReason, sinceLine, updatedText } from "$lib/model/page";
   import { stripView } from "$lib/model/verdict";
   import { HealthPoll } from "$lib/state/health.svelte";
+  import { ActivitySeries, UsageHistory } from "$lib/state/usage.svelte";
 
   const health = new HealthPoll();
+  const history = new UsageHistory();
+  const activity = new ActivitySeries();
   $effect(() => health.start());
+  $effect(() => history.start());
+  $effect(() => activity.start());
 
   const sev = $derived(health.data ? validSeverity(health.data.severity) : null);
   const perf = $derived(health.data ? validPerf(health.data.performance) : null);
@@ -31,5 +37,6 @@
         <AccountsCard view={accounts} />
         <p id="since" class="m-0 max-w-[70ch] text-[12px] text-muted-foreground">{sinceLine(health.data)}</p>
       {/if}
+      <TokenUsage {history} {activity} now={health.now} />
     </main>
   </div>

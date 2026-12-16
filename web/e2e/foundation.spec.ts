@@ -53,7 +53,7 @@ test("watch: names the hot window", async ({ page }) => {
 
 test("no reading: every window says so, as an image of no reading, never as a 0% meter", async ({ page }) => {
   await openState(page, "no-reading");
-  await expect(page.locator('[role="meter"]')).toHaveCount(0);
+  await expect(page.locator('#accounts [role="meter"]')).toHaveCount(0);
   const unread = page.locator('[role="img"][aria-label*="window"]');
   await expect(unread).toHaveCount(4);
   for (const label of await unread.evaluateAll(els => els.map(e => e.getAttribute("aria-label") ?? ""))) {
