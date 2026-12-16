@@ -4,7 +4,7 @@ import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { SCENARIOS } from "./balance/scenarios.js";
 import { regressions, score, type ScenarioScore } from "./balance/score.js";
-import { rng, simulate, type SimResult } from "./balance/sim.js";
+import { rng, simulate, SIMULATION_MS, type SimResult } from "./balance/sim.js";
 
 // The balance simulator runs the router's own placement code over days of
 // synthetic traffic on frozen pools (balance/scenarios.ts) and scores the run
@@ -62,7 +62,7 @@ describe("the balance simulator", () => {
     const two = simulate(sc, { setClock: ms => vi.setSystemTime(ms) });
     expect(two.metrics).toEqual(one.metrics);
     expect(two.servedBySeat).toEqual(one.servedBySeat);
-  });
+  }, SIMULATION_MS);
 
   for (const sc of SCENARIOS) {
     it(`runs ${sc.name}`, () => {
@@ -79,7 +79,7 @@ describe("the balance simulator", () => {
       expect(resets).toBeGreaterThan(0);
       // The router's own placement ran: sessions were pinned.
       expect(r.placed).toBeGreaterThan(0);
-    }, 120_000);
+    }, SIMULATION_MS);
   }
 
   it("a restored session keeps its prefix: moving it costs a rewrite of what it carries", () => {
