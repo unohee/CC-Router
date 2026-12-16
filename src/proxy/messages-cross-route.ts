@@ -179,7 +179,7 @@ export interface MessagesCrossProviderRouteOptions {
   /** Fired when Ollama was considered for a blocked pool but not used, or
    *  failed before answering. Not fired while Anthropic can serve. */
   onOllamaSkip?: (reason: string) => void;
-  /** OpenGateway fallback (Anthropic-compatible /v1/messages). Tried before
+  /** OpenGateway fallback (Anthropic-compatible /v1/messages). Tried after
    *  Ollama once the pool is blocked; same options shape as Ollama's. */
   opengatewayFallback?: OllamaFallbackRouteOptions;
   /** Fired after OpenGateway answered (or started answering) a request. */
@@ -1080,10 +1080,11 @@ export function mountMessagesCrossProviderRoute(
         onSkip?.(`${label}-failed (${outcome.reason}${outcome.status ? ` ${outcome.status}` : ""}: ${outcome.detail.slice(0, 120)})`);
         return false;
       };
-      // OpenGateway first, Ollama behind it.
+      // Ollama Cloud first (its included monthly credit is the cheaper pool),
+      // OpenGateway behind it when Ollama does not answer.
       const tryOllama = async (): Promise<boolean> =>
-        (await tryFallback(opengateway, decideOpenGateway, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"))
-        || (await tryFallback(ollama, decideOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"));
+        (await tryFallback(ollama, decideOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"))
+        || (await tryFallback(opengateway, decideOpenGateway, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"));
       if (await tryOllama()) return;
       if (ollama || opengateway) req._ccOllamaFailover = tryOllama;
 

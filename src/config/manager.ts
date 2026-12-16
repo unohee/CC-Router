@@ -313,7 +313,7 @@ export interface ProxyConfig {
    *  estimate, which runs about twice the real token count). */
   ollamaFallback?: OllamaFallbackConfig;
   /** OpenGateway (Anthropic-compatible /v1/messages) as a fallback when every
-   *  Claude seat is blocked. Same shape as ollamaFallback; tried before it.
+   *  Claude seat is blocked. Same shape as ollamaFallback; tried after it.
    *  `tierMap.frontier` answers Fable/Mythos-class requests. */
   opengatewayFallback?: OllamaFallbackConfig;
   /** Router-defined cap on the Codex 5h quota window (providers/openai/five-hour-budget.ts). Opt-in. */
