@@ -128,8 +128,12 @@ it.concurrent("cools an unexplained 429 for 8s, not a minute, and logs who asked
     expect(out).not.toContain("authorization");
 
     // The activity log keeps the cooldown the router chose next to what upstream
-    // said; it used to be replaced by the body alone.
-    expect(await activity()).toContain("rate limited — cooldown 8s — upstream said: Error");
+    // said; it used to be replaced by the body alone. Since #62 the upstream quota
+    // view the 429 was judged on sits between the two.
+    const details = await activity();
+    expect(details.some(d =>
+      /^rate limited — cooldown 8s \[upstream status=allowed claim=- 5h=\S+ 7d=\S+\] — upstream said: Error$/.test(d),
+    ), JSON.stringify(details)).toBe(true);
     // A bare 429 says nothing about the account: it is relayed untouched and
     // the client keeps its own backoff.
     expect(res.headers.get("retry-after")).toBeNull();
