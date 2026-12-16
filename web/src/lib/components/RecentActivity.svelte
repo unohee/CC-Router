@@ -12,7 +12,11 @@
   const open = new SvelteSet<string>();
   let width = $state(0);
   const wide = $derived(width >= 900);
-  const view = $derived(logsView(logs, filter, p95, showAll, tz));
+  const view = $derived(logsView(logs, filter, p95, showAll, tz, open));
+
+  $effect(() => {
+    if (p95 === null && filter.slow) filter.slow = false;
+  });
 
   const toggle = (key: string) => (open.has(key) ? open.delete(key) : open.add(key));
   const control = "h-8 rounded-sm border border-input bg-card px-2 text-[13px] text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring pointer-coarse:h-11";
@@ -88,6 +92,7 @@
                 <th scope="col" class="w-[10%] py-1.5 text-right font-medium">Duration</th>
                 <th scope="col" class="w-[8%] py-1.5 text-right font-medium">Speed</th>
                 <th scope="col" class="w-[6%] py-1.5 text-right font-medium">Cache</th>
+                <th scope="col" class="w-[8%] py-1.5 pl-4 font-medium">Session</th>
                 <th scope="col" class="py-1.5 pl-4 font-medium">Details</th>
               </tr>
             </thead>
@@ -104,11 +109,12 @@
                   </td>
                   <td class="text-right text-muted-foreground tabular-nums">{r.speed}</td>
                   <td class="text-right text-muted-foreground tabular-nums">{r.cache}</td>
+                  <td class="truncate pl-4 font-mono text-[12px] text-muted-foreground" title={r.sessionFull || undefined}>{r.session}</td>
                   <td class="truncate pl-4 text-muted-foreground">{r.details}</td>
                 </tr>
                 {#if open.has(r.key)}
                   <tr id={detailsId(i)} class="border-b border-border bg-muted/50">
-                    <td colspan="9" class="px-2 pt-1 pb-3">{@render facts(r)}</td>
+                    <td colspan="10" class="px-2 pt-1 pb-3">{@render facts(r)}</td>
                   </tr>
                 {/if}
               {/each}
@@ -129,6 +135,7 @@
                   {#if r.duration.text}<span class="tabular-nums">{@render mark(r.duration.mark)}{r.duration.text}</span>{/if}
                   {#if r.speed}<span class="tabular-nums">{r.speed}</span>{/if}
                   {#if r.cache}<span class="tabular-nums">cache {r.cache}</span>{/if}
+                  {#if r.session}<span class="font-mono">{r.session}</span>{/if}
                 </p>
                 {#if open.has(r.key)}
                   <div id={detailsId(i)} class="mt-2 pl-1">{@render facts(r)}</div>

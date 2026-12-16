@@ -58,8 +58,10 @@ describe("dashboard recent activity", () => {
     expect(view({ account: "rigel" }).accounts).toEqual(["lyra", "ollama", "vega", "rigel"]);
   });
 
-  it("has no slow filter to speak of when the router sent no p95", () => {
-    expect(logsView(LOGS, { ...NO_FILTER, slow: true }, null, false, "UTC").rows).toEqual([]);
+  it("drops the slow filter while the router has no p95, so it cannot hide every event", () => {
+    const v = logsView(LOGS, { ...NO_FILTER, slow: true }, null, false, "UTC");
+    expect(v.rows).toHaveLength(4);
+    expect(v.summary).toBe("newest first · open a row for its details");
     expect(logsView(LOGS, NO_FILTER, null, false, "UTC").rows[0].duration.mark).toBeNull();
   });
 
@@ -82,6 +84,15 @@ describe("the newest 20 events", () => {
     const all = view({}, true, many);
     expect(all.rows).toHaveLength(30);
     expect(all.more).toBe("Show fewer");
+  });
+
+  it("keeps an open row listed when newer events push it past the newest 20", () => {
+    const keys = view({}, false, many).rows.map(r => r.key);
+    const newer = [...Array.from({ length: 3 }, (_, i) => ({ ts: T + (i + 1) * 1000, accountId: "lyra", model: "claude-x", type: "route" })), ...many];
+    const v = logsView(newer, NO_FILTER, P95, false, "UTC", new Set([keys[19]]));
+    expect(v.rows).toHaveLength(21);
+    expect(v.rows.at(-1)!.key).toBe(keys[19]);
+    expect(v.more).toBe("Show all 33");
   });
 
   it("counts what matches the filters, not the whole buffer", () => {

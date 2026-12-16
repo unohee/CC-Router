@@ -111,7 +111,8 @@ function distinct(list: LogEntry[], key: (l: LogEntry) => string, current: strin
   return out;
 }
 
-export function logsView(raw: unknown, f: LogFilter, p95: number | null, showAll: boolean, tz?: string): LogsView {
+export function logsView(raw: unknown, asked: LogFilter, p95: number | null, showAll: boolean, tz?: string, open: ReadonlySet<string> = new Set()): LogsView {
+  const f = p95 === null ? { ...asked, slow: false } : asked;
   const all = validLogs(raw).slice().sort((a, b) => b.ts - a.ts);
   const keys = logKeys(all);
   const modelOf = (l: LogEntry) => (l.model && l.model !== "-" ? l.model : "");
@@ -119,7 +120,7 @@ export function logsView(raw: unknown, f: LogFilter, p95: number | null, showAll
   const matched = all.map((l, i) => ({ l, key: keys[i] })).filter(({ l }) =>
     (!f.account || l.accountId === f.account) && (!f.model || l.model === f.model)
     && (!f.errors || isError(l)) && (!f.slow || slow(l)));
-  const shown = showAll ? matched : matched.slice(0, LOG_ROWS);
+  const shown = showAll ? matched : matched.filter((x, i) => i < LOG_ROWS || open.has(x.key));
   const fmt = clock(tz);
   const rows = shown.map(({ l, key }): LogRowView => {
     const finished = isNum(l.totalMs);

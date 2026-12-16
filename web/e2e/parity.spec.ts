@@ -50,8 +50,12 @@ test("forced colors with diagnostics open and a row expanded: the gates hold", a
   await page.emulateMedia({ forcedColors: "active" });
   await openDiagnostics(page);
   const watch = await openState(page, "problem");
-  await rows(page).first().getByRole("button").click();
+  const key = await rows(page).nth(5).getAttribute("data-key");
+  const opener = page.locator(`[data-key="${key}"] button`);
+  await opener.click();
+  await expect(opener).toHaveAttribute("aria-expanded", "true");
   await expectGates(page, watch);
+  await expect(opener).toHaveAttribute("aria-expanded", "true");
 });
 
 test("last hour: pool figures, and 'no reading' rather than zero before anything was measured", async ({ page }) => {
@@ -192,4 +196,59 @@ test("a link to #ops opens the diagnostics without a remembered fold", async ({ 
   await expect(page.locator("#focard")).toBeHidden();
   await page.evaluate(() => { window.location.hash = "ops"; });
   await expect(page.locator("#focard")).toBeVisible();
+});
+
+test("an open row stays open and focused while newer events arrive and push it past the newest 20 (audit F-02)", async ({ page }) => {
+  let polls = 0;
+  await page.route("**/cc-router/health", async route => {
+    const body = await (await route.fetch()).json();
+    const newest = body.recentLogs[0].ts;
+    for (let i = 0; i < polls; i++) {
+      body.recentLogs.unshift({ ts: newest + (i + 1) * 1000, accountId: "seat-9", model: "claude-opus-5-5", type: "route", statusCode: 200, totalMs: 4000 });
+    }
+    polls++;
+    await route.fulfill({ json: body });
+  });
+  await openState(page, "healthy");
+  const key = await rows(page).nth(19).getAttribute("data-key");
+  const opener = page.locator(`[data-key="${key}"] button`);
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const seen = polls;
+  await expect.poll(() => polls, { timeout: 15_000 }).toBeGreaterThan(seen + 2);
+  await expect(rows(page).first()).toContainText("seat-9");
+  await expect(opener).toBeFocused();
+  await expect(opener).toHaveAttribute("aria-expanded", "true");
+  await expect(page.locator(`#${await opener.getAttribute("aria-controls")}`)).toBeVisible();
+  expect(await rows(page).count()).toBeGreaterThan(20);
+});
+
+test("clears the slow filter when the router stops reporting a p95, instead of hiding every event behind it", async ({ page }) => {
+  let noPerf = false;
+  await page.route("**/cc-router/health", async route => {
+    const body = await (await route.fetch()).json();
+    if (noPerf) body.performance = null;
+    await route.fulfill({ json: body });
+  });
+  await openState(page, "healthy");
+  await page.locator("#fslow").check();
+  await expect(rows(page)).toHaveCount(6);
+  noPerf = true;
+  await expect(page.locator("#fslow")).toBeDisabled();
+  await expect(page.locator("#fslow")).not.toBeChecked();
+  await expect(rows(page)).toHaveCount(20);
+  await expect(page.locator("#perfsum")).toHaveText("this router does not report it");
+});
+
+test("folds and unfolds without storage, and starts folded (a page whose storage is blocked)", async ({ page }) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "localStorage", { get() { throw new DOMException("blocked", "SecurityError"); } });
+  });
+  const watch = await openState(page, "healthy");
+  await expect(page.locator("#focard")).toBeHidden();
+  await page.locator("#opsdet > summary").click();
+  await expect(page.locator("#focard")).toBeVisible();
+  await page.locator("#opsdet > summary").click();
+  await expect(page.locator("#focard")).toBeHidden();
+  expect(watch.consoleErrors).toEqual([]);
 });
