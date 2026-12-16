@@ -8,7 +8,6 @@
 #   scripts/dashboard-detect.sh [path]      (default path: /cc-router/next)
 #
 # The binary is $IMPECCABLE, else ~/.claude/skills/impeccable/scripts/impeccable.
-# Each state is also read at path#ops, which opens the folded Diagnostics section.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
