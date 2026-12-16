@@ -49,7 +49,7 @@ describe("the status strip", () => {
   });
 
   it("refuses a verdict whose age is not a number", () => {
-    const doc = health([account()]) as { severity: { accounts: Record<string, unknown>[] } };
+    const doc = health([account()]) as unknown as { severity: { accounts: Record<string, unknown>[] } };
     doc.severity.accounts[0] = { ...doc.severity.accounts[0], age: "old" };
     expect(strip(doc as unknown as Record<string, unknown>).level).toBe("unknown");
   });

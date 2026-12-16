@@ -9,6 +9,7 @@ import { pct, plural } from "./history";
 export interface KV {
   label: string;
   value: string;
+  note?: string;
   tip?: string;
 }
 
@@ -142,9 +143,9 @@ function continuityCard(c: Continuity, now: number): ContinuityCard {
     { label: "Last hour", value: c.lastHour.total ? `${num(c.lastHour.total)} — ${causes(c.lastHour)}` : "0" },
     { label: "Last day", value: c.lastDay.total ? `${num(c.lastDay.total)} — ${causes(c.lastDay)}` : "0" },
     { label: "Handoffs, last day", value: num(c.handoffs.lastDay),
-      tip: c.handoffs.droppedLastDay > 0 ? `${num(c.handoffs.droppedLastDay)} stream(s) ended at the drain limit` : "nothing dropped" },
+      note: c.handoffs.droppedLastDay > 0 ? `${num(c.handoffs.droppedLastDay)} stream(s) ended at the drain limit` : "nothing dropped" },
     { label: "Last handoff", value: last && isNum(last.at) ? ago(last.at, now) : "—",
-      tip: last ? `${num(last.finished)} finished · ${num(last.dropped)} dropped · ${num(last.unsaved)} unsaved` : "no reload yet" },
+      note: last ? `${num(last.finished)} finished · ${num(last.dropped)} dropped · ${num(last.unsaved)} unsaved` : "no reload yet" },
   ];
   if (isNum(c.workerCrashes)) {
     rows.push({ label: "Worker crashes", value: num(c.workerCrashes), tip: "Replaced by the supervisor; new connections were refused for about a second." });
