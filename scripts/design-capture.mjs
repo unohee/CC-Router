@@ -9,16 +9,6 @@
 //   node scripts/design-capture.mjs --out docs/design/before [--source http://host:3456] [--path /cc-router/dashboard]
 //
 // The source defaults to DEPLOY_HEALTH_URL from $CC_ROUTER_DEPLOY_ENV (~/.cc-router/deploy.env).
-// Everything read from the source is anonymized before the page sees it, because the captures
-// are committed to a public repository:
-//   - each account id becomes "seat-N" everywhere it appears (including log text), session ids
-//     become "session-N", and any other run of 8+ hex digits in text (session prefixes, request
-//     refs) becomes "0000…";
-//   - money (every field ending in "Usd") is replaced by a synthetic figure;
-//   - absolute volumes (tokens, requests, counts) are multiplied by one fixed factor, so shapes,
-//     shares and ratios are kept while the real volumes are not published. Fractions (0..1),
-//     timestamps, durations, ranks and percentages are left as they are.
-// Nothing is written to the source router; every request to it is a read.
 import { randomInt } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
@@ -55,31 +45,23 @@ if (!existsSync(dist)) {
 const { mountWebDashboard } = await import(dist);
 mkdirSync(out, { recursive: true });
 
-// ─── Anonymization ───────────────────────────────────────────────────────────
-// The factor and the money figures are drawn fresh on every run and never written anywhere, so a
-// published capture cannot be scaled back to the real volumes or balances.
-/** One factor for every absolute volume, so shares and shapes survive. */
-const VOLUME_SCALE = 0.25 + randomInt(0, 400) / 1000;
-const syntheticUsd = new Map();
-/** Keys whose numbers are not volumes: times, durations, positions, percentages, settings. */
-const NOT_VOLUME = /(^|_)(ts|t|pid|port|step|day|days|hour|hours|rank|tier|generation|known|unknown|samples|resets|version|start|end|date)$|Days$|At$|Ms$|ms$|Sec|Seconds|Minutes|Hours|Reset|reset|Until|until|since|Since|uptime|Uptime|Percent|percent|Util|util|Ratio|ratio|Limit|limit|status|code|Code|relative|errorBand|score|pace|Pace|target|ahead/;
+const unrecordedVolumeScale = 0.25 + randomInt(0, 400) / 1000;
+const syntheticUsdByKey = new Map();
+const NOT_VOLUME_KEY = /(^|_)(ts|t|pid|port|step|day|days|hour|hours|rank|tier|generation|known|unknown|samples|resets|version|start|end|date)$|Days$|At$|Ms$|ms$|Sec|Seconds|Minutes|Hours|Reset|reset|Until|until|since|Since|uptime|Uptime|Percent|percent|Util|util|Ratio|ratio|Limit|limit|status|code|Code|relative|errorBand|score|pace|Pace|target|ahead/;
 const sessionIds = new Map();
-/** Epoch milliseconds under any key; epoch seconds only appear under time-named keys (excluded above). */
-const isTimestamp = n => n > 1e12;
+const isEpochMs = n => n > 1e12;
+const HEX_ID_WITH_LETTERS_AND_DIGITS = /\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{8,}\b/gi;
 
 function scrubText(s, seatRe, seat) {
-  let out = seatRe ? s.replace(seatRe, m => seat.get(m)) : s;
-  // Ids mix letters and digits; an all-digit run (a model's date suffix) is left alone.
-  out = out.replace(/\b(?=[0-9a-f]*[a-f])(?=[0-9a-f]*[0-9])[0-9a-f]{8,}\b/gi, m => "0".repeat(Math.min(m.length, 8)));
-  return out;
+  const seatsReplaced = seatRe ? s.replace(seatRe, m => seat.get(m)) : s;
+  return seatsReplaced.replace(HEX_ID_WITH_LETTERS_AND_DIGITS, m => "0".repeat(Math.min(m.length, 8)));
 }
 
 function anonymize(data, accountIds = []) {
   const seat = new Map(accountIds.map((id, i) => [id, `seat-${i + 1}`]));
-  // Longest first, so an id that contains another is replaced whole.
-  const order = [...seat.keys()].sort((a, b) => b.length - a.length);
+  const idsLongestFirst = [...seat.keys()].sort((a, b) => b.length - a.length);
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const seatRe = order.length ? new RegExp(`\\b(${order.map(esc).join("|")})\\b`, "g") : null;
+  const seatRe = idsLongestFirst.length ? new RegExp(`\\b(${idsLongestFirst.map(esc).join("|")})\\b`, "g") : null;
   const walk = (v, key = "") => {
     if (typeof v === "string") {
       if (/session/i.test(key) && v) {
@@ -91,14 +73,13 @@ function anonymize(data, accountIds = []) {
     }
     if (typeof v === "number") {
       if (/Usd$/.test(key)) {
-        // One synthetic figure per field, stable across polls, unrelated to the real one.
-        if (!syntheticUsd.has(key)) syntheticUsd.set(key, /allowance/i.test(key) ? 100 : randomInt(500, 9000) / 100);
-        return syntheticUsd.get(key);
+        if (!syntheticUsdByKey.has(key)) syntheticUsdByKey.set(key, /allowance/i.test(key) ? 100 : randomInt(500, 9000) / 100);
+        return syntheticUsdByKey.get(key);
       }
-      if (!Number.isFinite(v) || NOT_VOLUME.test(key) || isTimestamp(v)) return v;
-      if (Number.isInteger(v) && Math.abs(v) > 1) return Math.round(v * VOLUME_SCALE);
-      if (Math.abs(v) > 1) return Math.round(v * VOLUME_SCALE * 100) / 100;
-      return v; // fractions and 0/1 stay
+      const isFraction = Math.abs(v) <= 1;
+      if (!Number.isFinite(v) || NOT_VOLUME_KEY.test(key) || isEpochMs(v) || isFraction) return v;
+      if (Number.isInteger(v)) return Math.round(v * unrecordedVolumeScale);
+      return Math.round(v * unrecordedVolumeScale * 100) / 100;
     }
     if (Array.isArray(v)) return v.map(x => walk(x, key));
     if (v && typeof v === "object") {
@@ -118,7 +99,6 @@ async function readSource(path) {
   return { status: 200, json: await r.json() };
 }
 
-// ─── Local server ────────────────────────────────────────────────────────────
 const app = express();
 app.get("/cc-router/health", async (_req, res) => {
   try {
@@ -146,7 +126,6 @@ mountWebDashboard(app);
 const server = await new Promise(ok => { const s = app.listen(0, "127.0.0.1", () => ok(s)); });
 const base = `http://127.0.0.1:${server.address().port}`;
 
-// ─── Capture ─────────────────────────────────────────────────────────────────
 const variants = [
   { name: "desktop-light", viewport: { width: 1280, height: 800 }, colorScheme: "light" },
   { name: "desktop-dark", viewport: { width: 1280, height: 800 }, colorScheme: "dark" },
@@ -180,8 +159,8 @@ try {
       });
     });
     await page.goto(`${base}${pagePath}`, { waitUntil: "networkidle" });
-    // Health polls every few seconds and history once a minute; give both one round.
-    await page.waitForTimeout(4000);
+    const oneHealthPollMs = 4000;
+    await page.waitForTimeout(oneHealthPollMs);
     await page.screenshot({ path: join(out, `${v.name}.png`), fullPage: true });
 
     const layout = await page.evaluate(() => {
