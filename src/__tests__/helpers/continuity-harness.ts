@@ -6,10 +6,10 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitFor } from "./router-process.js";
+import { ROUTER_BOOT_MS, routerPort, waitFor } from "./router-process.js";
 
 export async function listen(server: Server): Promise<number> {
   server.listen(0, "127.0.0.1");
@@ -211,10 +211,17 @@ export async function startRouter(opts: RouterOpts): Promise<RouterRun> {
   const base = `http://127.0.0.1:${port}`;
   const health = async () => (await fetch(`${base}/cc-router/health`, { signal: AbortSignal.timeout(3000) })).json() as Promise<Health>;
   const exitPromise = once(child, "exit").then(([code]) => code as number | null);
-  await waitFor(async () => {
-    if (child.exitCode !== null) throw new Error(`router exited during startup:\n${logs}`);
-    try { await health(); return true; } catch { return false; }
-  }, "the router to answer health", 30_000);
+  const bootStart = Date.now();
+  try {
+    await waitFor(async () => {
+      if (child.exitCode !== null) throw new Error(`router exited during startup:\n${logs}`);
+      try { await health(); return true; } catch { return false; }
+    }, "the router to answer health", ROUTER_BOOT_MS);
+  } catch (err) {
+    try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
+    const listening = logs.includes("Listening:") ? "printed Listening:" : "never printed Listening:";
+    throw new Error(`${(err as Error).message} (port ${port}, ${Date.now() - bootStart} ms, ${listening}; load ${loadavg()[0].toFixed(1)})\n${logs.slice(-2000)}`);
+  }
   return {
     child, base, dir, logs: () => logs, health,
     exited: () => exitPromise,
