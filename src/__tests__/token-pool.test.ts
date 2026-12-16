@@ -719,3 +719,66 @@ describe("TokenPool.secondsUntilAvailable", () => {
     expect(new TokenPool([off]).secondsUntilAvailable()).toBe(Infinity);
   });
 });
+
+describe("TokenPool — overage (extra usage) credit", () => {
+  /** A seat whose included weekly quota is spent and whose overage is open. */
+  function spent(overage: "allowed" | "rejected" = "allowed"): Account {
+    const a = makeAccount("spent");
+    a.rateLimits = {
+      ...a.rateLimits, status: "allowed", claim: "seven_day",
+      sevenDayUtil: 1, sevenDayReset: Math.floor(Date.now() / 1000) + 3600, overageStatus: overage,
+    };
+    return a;
+  }
+
+  it("does not route to a seat whose included quota is spent", () => {
+    const pool = new TokenPool([spent()]);
+    expect(pool.hasAvailableAccount("claude-sonnet-5-5")).toBe(false);
+    expect(pool.canServe("spent", "claude-sonnet-5-5")).toBe(false);
+    expect(() => pool.getNext("claude-sonnet-5-5")).toThrow(NoAvailableAccountError);
+  });
+
+  it("does the same when overage is rejected (no credit would be spent, but the plan is out)", () => {
+    expect(() => new TokenPool([spent("rejected")]).getNext("claude-sonnet-5-5")).toThrow(NoAvailableAccountError);
+  });
+
+  it("still routes to a seat with plan quota left even while overage is reported", () => {
+    const a = makeAccount("ok");
+    a.rateLimits = { ...a.rateLimits, status: "allowed", sevenDayUtil: 0.4, overageStatus: "allowed" };
+    expect(new TokenPool([a]).getNext("claude-sonnet-5-5").id).toBe("ok");
+  });
+
+  it("ignores a reading with no overage state, as before this rule", () => {
+    const a = makeAccount("old");
+    a.rateLimits = { ...a.rateLimits, status: "allowed", sevenDayUtil: 1 };
+    expect(new TokenPool([a]).getNext("claude-sonnet-5-5").id).toBe("old");
+  });
+
+  it("admits the seat when the operator opts in", () => {
+    expect(new TokenPool([spent()], { allowOverageCredits: true }).getNext("claude-sonnet-5-5").id).toBe("spent");
+  });
+
+  it("prefers a seat still on its plan over one that would spend credit", () => {
+    const ok = makeAccount("ok");
+    ok.rateLimits = { ...ok.rateLimits, status: "allowed", sevenDayUtil: 0.5, overageStatus: "allowed" };
+    const pool = new TokenPool([spent(), ok]);
+    for (let i = 0; i < 4; i++) expect(pool.getNext("claude-sonnet-5-5").id).toBe("ok");
+  });
+
+  it("waits for the spent window's reset, not the flat minute", () => {
+    const pool = new TokenPool([spent()]);
+    let retry = 0;
+    try { pool.getNext("claude-sonnet-5-5"); } catch (e) { retry = (e as NoAvailableAccountError).retryAfterSeconds; }
+    // ~3600s to the 7-day reset, not the 60s default for an unknown deadline.
+    expect(retry).toBeGreaterThan(3000);
+    // The fallback decision reads this to tell a blocked pool from a serving one.
+    expect(pool.secondsUntilAvailable("claude-sonnet-5-5")).toBeGreaterThan(3000);
+  });
+
+  it("keeps a session off a spent seat and reports how long the block lasts", () => {
+    const pool = new TokenPool([spent()]);
+    expect(pool.canRetain("spent", "claude-sonnet-5-5")).toBe(false);
+    const state = pool.blockState("spent", "claude-sonnet-5-5");
+    expect(state.kind).toBe("temporary");
+  });
+});

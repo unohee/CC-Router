@@ -20,6 +20,11 @@ export interface AccountRateLimits {
   plan: string;              // "Pro" | "Max 5x" | "Max 20x" | ""
   requestsLimit: number;     // per-minute RPM from anthropic-ratelimit-requests-limit
   lastUpdated: number;       // Unix timestamp in ms
+  /** `anthropic-ratelimit-unified-overage-status`: may this account draw on
+   *  paid extra usage. "rejected" while a window is exhausted means the
+   *  request is refused (or, once a window has reset, billed to extra usage).
+   *  Absent in readings from before it was kept. */
+  overageStatus?: "allowed" | "rejected" | "unknown";
 }
 
 export const DEFAULT_RATE_LIMITS: AccountRateLimits = {

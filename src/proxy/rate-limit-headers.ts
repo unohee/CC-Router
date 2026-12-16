@@ -26,6 +26,7 @@ export function extractRateLimits(headers: Record<string, string | string[] | un
   const fiveHourRaw = h("anthropic-ratelimit-unified-5h-utilization");
   const fiveHourReset = parseInt(h("anthropic-ratelimit-unified-5h-reset"), 10) || 0;
   const claim = h("anthropic-ratelimit-unified-representative-claim");
+  const overageStatus = h("anthropic-ratelimit-unified-overage-status");
 
   return {
     status: status === "rate_limited" ? "rate_limited" : "allowed",
@@ -38,6 +39,7 @@ export function extractRateLimits(headers: Record<string, string | string[] | un
     sevenDayUtil: parseFloat(h("anthropic-ratelimit-unified-7d-utilization")) || 0,
     sevenDayReset: parseInt(h("anthropic-ratelimit-unified-7d-reset"), 10) || 0,
     claim,
+    ...(overageStatus !== "" ? { overageStatus: overageStatus === "allowed" ? "allowed" as const : overageStatus === "rejected" ? "rejected" as const : "unknown" as const } : {}),
     plan: inferPlan(requestsLimit),
     requestsLimit,
     lastUpdated: Date.now(),
