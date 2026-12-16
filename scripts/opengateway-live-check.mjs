@@ -1,5 +1,6 @@
 // Created: 2026-12-15
-// Purpose: Local router with every seat blocked (fake Anthropic 429) answering through the REAL OpenGateway.
+// Purpose: Local router with every seat blocked (fake Anthropic 429) answering through the REAL fallbacks
+//          (Ollama Cloud first when OLLAMA_API_KEY is set, else OpenGateway).
 // Dependencies: node_modules (tsx), OPENGATEWAY_API_KEY in the environment.
 // Test Status: manual. Run from the repo root: OPENGATEWAY_API_KEY=... node scripts/opengateway-live-check.mjs
 import { createServer } from "node:http";
@@ -25,6 +26,7 @@ writeFileSync(join(dir, "accounts.json"), JSON.stringify([{ id: "fixture", acces
 writeFileSync(join(dir, "config.json"), JSON.stringify({
   routing: { failover: { enabled: false } },
   opengatewayFallback: { enabled: true, model: "deepseek/deepseek-v4.1-flash-ultrafast", tierMap: { frontier: "amazon/ergo-1.0-ultrafast" } },
+  ...(process.env.OLLAMA_API_KEY ? { ollamaFallback: { enabled: true, model: "deepseek-v4.1-flash:cloud", tierMap: { frontier: "ergo:cloud" }, minWaitSeconds: 0 } } : {}),
 }));
 const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
   `import {startServer} from './src/proxy/server.ts'; await startServer({port:${port}, litellmUrl:'http://127.0.0.1:${aPort}'});`], {
@@ -51,13 +53,17 @@ try {
     if (!ok || !text) failed = true;
   }
   const h = await (await fetch(`${base}/cc-router/health`)).json();
-  const og = h.opengatewayFallback;
-  console.log("health:", JSON.stringify({ requests: og.requests, errors: og.errors, serving: og.serving, credits: og.credits?.balanceUsd }));
-  console.log("routed:", (logs.match(/OPENGATEWAY → \S+/g) ?? []).join(" | "));
-  if (og.requests < 3 || og.errors) failed = true;
-  // Token and model usage must be recorded under the opengateway provider.
+  const og = h.opengatewayFallback, ol = h.ollamaFallback;
+  // Ollama Cloud answers first when configured; OpenGateway is the one behind it.
+  const firstProvider = process.env.OLLAMA_API_KEY ? "ollama" : "opengateway";
+  const fb = firstProvider === "ollama" ? ol : og;
+  console.log("health:", JSON.stringify({ first: firstProvider, requests: fb?.requests, errors: fb?.errors, serving: fb?.serving,
+    credits: og?.credits?.balanceUsd, ollamaBalance: ol?.quota?.balance }));
+  console.log("routed:", (logs.match(/(OPENGATEWAY|OLLAMA) → \S+/g) ?? []).join(" | "));
+  if (!fb || fb.requests < 3 || fb.errors) failed = true;
+  // Token and model usage must be recorded under the answering fallback's provider.
   const u = await (await fetch(`${base}/cc-router/usage-history`)).json();
-  const rows = (u.models?.rows ?? []).filter(r => r.provider === "opengateway");
+  const rows = (u.models?.rows ?? []).filter(r => r.provider === firstProvider);
   console.log("usage:", JSON.stringify(rows.map(r => ({ model: r.model, total: r.total, requests: r.requests }))));
   if (rows.length < 2 || rows.some(r => !(r.total > 0))) failed = true;
 } finally {
