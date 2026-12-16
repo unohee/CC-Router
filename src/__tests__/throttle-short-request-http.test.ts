@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
 
 // End to end through the real proxy: with the account's only throttle slot held
 // by a long streaming turn, a classifier-shaped request is admitted at once
@@ -33,11 +33,7 @@ it("lets a short request skip the throttle wait and logs every wait", async () =
   upstream.listen(0, "127.0.0.1");
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as { port: number }).port;
-  const reservation = createServer();
-  reservation.listen(0, "127.0.0.1");
-  await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>(r => reservation.close(() => r()));
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",
     expiresAt: Date.now() + 86400000, scopes: [], enabled: true,

@@ -1,11 +1,10 @@
 import { expect, it } from "vitest";
-import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // A re-login replaces a seat's credentials in place. DELETE+POST would drop the
 // seat's caps and session pins and leave a gap with no such seat; PUT must not.
@@ -13,11 +12,7 @@ import { waitForListening } from "./helpers/router-process.js";
 // accounts.json, and takes the record away when it shuts down.
 it("replaces tokens in place, keeps the seat's caps, and records its endpoint", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cc-router-replace-test-"));
-  const reservation = createServer();
-  reservation.listen(0, "127.0.0.1");
-  await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>(r => reservation.close(() => r()));
+  const port = await routerPort();
 
   const seat = (id: string) => ({
     id, accessToken: `old-access-${id}`, refreshToken: `old-refresh-${id}`,

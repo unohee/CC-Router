@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { SessionRouter, type SessionTarget, type TargetMetrics } from "../proxy/session-router.js";
 import { createSeats, type SeatSources } from "../proxy/seat-metrics.js";
 import type { Account } from "../proxy/types.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The paths around placement that used to have their own idea of a good
 // seat: the failover pick now ranks as a new session would (under the balance
@@ -146,14 +146,6 @@ describe("server wiring", () => {
 const SECRET = "s3cret-for-the-balance-paths-test";
 const SESSION = "sess-ba1a-0000-4000-8000-000000000002";
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Fixture { dir: string; refuse: Set<string>; served: string[]; upstream: Server; upstreamPort: number }
 
@@ -199,7 +191,7 @@ async function fixture(): Promise<Fixture> {
 interface Router { base: string; child: ChildProcess; stop: () => Promise<void> }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"),

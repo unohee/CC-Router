@@ -14,7 +14,7 @@ import { regressions, score, type ScenarioScore } from "./balance/score.js";
 import { regressions2, score2, type RunMetrics2, type ScenarioScore2 } from "./balance/score-2.js";
 import { poolOutcomes, regressions3, score3, type ScenarioScore3 } from "./balance/score-3.js";
 import { simulate, type SimResult } from "./balance/sim.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // A seat with no weekly reading competes for sessions instead of being shut
 // out. Since run 2 (paceTier) a seat whose weekly ratio was null (never read,
@@ -185,14 +185,6 @@ describe("in the balance simulator", () => {
 
 const SECRET = "s3cret-for-the-balance-explore-test"; // gitleaks:allow (a test router's proxy secret, not a credential)
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Fixture { dir: string; served: string[]; upstream: Server; upstreamPort: number }
 
@@ -241,7 +233,7 @@ async function fixture(): Promise<Fixture> {
 interface Router { base: string; child: ChildProcess; stop: () => Promise<void> }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"), SESSIONS_PATH: join(f.dir, "sessions.json"),

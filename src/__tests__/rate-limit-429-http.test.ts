@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
 
 // The 429 branch lives inside the proxy's response hook, so it can only be
 // exercised by a real request going through a real server. Nothing here touches
@@ -24,14 +24,6 @@ const OK: Reply = {
   body: { id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 } },
 };
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 /** Runs the real router in front of a fake upstream that answers from `script`, in order. */
 async function withRouter(script: Reply[], run: (ctx: {
@@ -55,7 +47,7 @@ async function withRouter(script: Reply[], run: (ctx: {
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as { port: number }).port;
 
-  const port = await freePort();
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",
     expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,
