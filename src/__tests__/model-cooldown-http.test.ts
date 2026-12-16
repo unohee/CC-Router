@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 it("isolates Fable 429 across the actual proxy, session routing and health endpoint", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cc-router-model-test-"));
@@ -29,11 +29,7 @@ it("isolates Fable 429 across the actual proxy, session routing and health endpo
   upstream.listen(0, "127.0.0.1");
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as {port: number}).port;
-  const reservation = createServer();
-  reservation.listen(0, "127.0.0.1");
-  await once(reservation, "listening");
-  const port = (reservation.address() as {port: number}).port;
-  await new Promise<void>(r => reservation.close(() => r()));
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",
     expiresAt: Date.now() + 86400000, scopes: [], enabled: true,

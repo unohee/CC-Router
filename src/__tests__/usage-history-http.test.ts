@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, statSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // What matters here is the far side of the proxy: tokens a fake upstream reports
 // must show up in the history the router serves, exactly once per request, keep
@@ -27,14 +27,6 @@ function sse(input: number, cacheRead: number, cacheCreation: number, output: nu
     + ev("message_stop", {});
 }
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 type Upstream = "json" | "sse" | "sse-no-usage";
 interface Fixture {
@@ -97,7 +89,7 @@ interface Summary {
 }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"),

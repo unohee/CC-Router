@@ -10,7 +10,7 @@ import {
   QuotaHistory, QUOTA_HISTORY_DEFAULT_DAYS, parseQuotaDays, quotaHistoryView, sanitizeAccountId, type QuotaFile,
 } from "../proxy/quota-history.js";
 import { createUsageFlusher, readUsageFile, writeUsageFile } from "../config/usage-store.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // Per-account quota readings over time, for the supply model: at most one per
 // account per hour, kept 92 days in an atomic 0600 file beside accounts.json,
@@ -198,19 +198,11 @@ describe("the view the endpoint serves", () => {
 
 const SECRET = "s3cret-for-the-quota-test";
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Router { base: string; child: ChildProcess; stop: () => Promise<void> }
 
 async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(dir, "accounts.json"), CONFIG_PATH: join(dir, "config.json"),

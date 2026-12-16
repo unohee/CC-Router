@@ -13,7 +13,7 @@ import {
   forecastDemand, projectExhaustion, type LiveAccount,
 } from "../proxy/supply-model.js";
 import { renderDashboardHtml } from "../proxy/web-dashboard.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The supply model turns quota readings and hourly usage into: what one
 // percent of each window buys per account, what the pool is expected to ask
@@ -280,19 +280,11 @@ describe("the dashboard", () => {
 
 // ─── Through a real router, against a fake upstream ─────────────────────────
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Router { base: string; child: ChildProcess; stop: () => Promise<void> }
 
 async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(dir, "accounts.json"), CONFIG_PATH: join(dir, "config.json"),

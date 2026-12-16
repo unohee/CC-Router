@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // A blocked client must be turned away before the router picks an account, so the
 // proof is on the far side: the fake upstream counts what actually reaches it and
@@ -17,14 +17,6 @@ const OK_BODY = {
   usage: { input_tokens: 1, output_tokens: 1 },
 };
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Ctx {
   send: (userAgent: string | undefined, headers?: Record<string, string>) => Promise<Response>;
@@ -50,7 +42,7 @@ async function withRouter(config: Record<string, unknown>, run: (ctx: Ctx) => Pr
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as { port: number }).port;
 
-  const port = await freePort();
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",
     expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,

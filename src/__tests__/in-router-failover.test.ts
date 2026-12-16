@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { FAILOVER_STATUSES, isFailoverStatus } from "../proxy/failover.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // POST /v1/messages is retried inside the router: 429, 529, 500/502/503/504
 // and connection errors before any response byte go to the next eligible
@@ -44,12 +44,6 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  const port = await listen(s);
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Seen { account: string; body: string; url: string }
 interface Ctx {
@@ -118,7 +112,7 @@ async function withRouter(
     ...(opts.ollama ? { ollamaFallback: { enabled: true, model: "glm:cloud", baseUrl: `http://127.0.0.1:${ollamaPort}`, apiKeyEnv: "CC_ROUTER_TEST_OLLAMA_KEY" } } : {}),
     ...opts.config,
   }));
-  const port = await freePort();
+  const port = await routerPort();
   const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
     `import {startServer} from './src/proxy/server.ts'; await startServer({port:${port}, litellmUrl:'http://127.0.0.1:${anthropicPort}'});`], {
     env: {

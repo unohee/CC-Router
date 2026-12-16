@@ -15,7 +15,7 @@ import type { Account } from "../proxy/types.js";
 import { accountLine } from "../ui/status-frame.js";
 import { computeSeverity, windowReading } from "../proxy/severity.js";
 import { extractRateLimits } from "../proxy/rate-limit-headers.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The balance block of health, and the two dashboards that read it. Its
 // figures must be the ones placement ranks by: the explanation comes from the
@@ -219,14 +219,6 @@ describe("the smoke check", () => {
 
 const SECRET = "s3cret-for-the-balance-observability-test"; // gitleaks:allow (a test router's proxy secret, not a credential)
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 function reply(res: ServerResponse, seat: string): void {
   // Two seats: "full" at 97% of its week, "fresh" at 20%. "full" reports no
@@ -270,7 +262,7 @@ async function fixture(): Promise<Fixture> {
 interface Router { base: string; child: ChildProcess; stop: () => Promise<void> }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"),

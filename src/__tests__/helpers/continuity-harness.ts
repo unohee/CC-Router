@@ -9,7 +9,7 @@ import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "n
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
-import { waitFor } from "./router-process.js";
+import { routerPort, waitFor } from "./router-process.js";
 
 export async function listen(server: Server): Promise<number> {
   server.listen(0, "127.0.0.1");
@@ -17,12 +17,7 @@ export async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-export async function freePort(): Promise<number> {
-  const s = createServer();
-  const port = await listen(s);
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
+export const freePort = routerPort;
 
 // ─── Tokens ─────────────────────────────────────────────────────────────────
 // Access tokens are "<id>.a<n>", refresh tokens "<id>.r<n>": the fakes can tell
