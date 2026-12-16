@@ -32,7 +32,7 @@ export function registerConfigure(program: Command): void {
     .option("--ollama-model <model>", "Ollama model the fallback asks for (e.g. a :cloud model)")
     .option("--ollama-base-url <url>", "Ollama endpoint (default https://ollama.com; key read from $OLLAMA_API_KEY)")
     .option("--ollama-min-wait <seconds>", "Fall back only when the earliest reset is further away than this (default 900)")
-    .option("--ollama-context-tokens <n>", "Largest request (router estimate, ~2x real tokens) sent to Ollama (default 1048576)")
+    .option("--ollama-context-tokens <n>", "Largest request (router estimate, ~1.5x real tokens) sent to Ollama (default 1600000)")
     .option("--enable-session-pool-openai", "Let whole sessions be assigned to an OpenAI subscription account")
     .option("--disable-session-pool-openai", "Assign sessions to Claude accounts only (default)")
     .option("--disable-session-affinity", "Pick an account per request instead of per session")

@@ -34,7 +34,7 @@ describe("resolveOllamaFallbackConfig", () => {
       baseUrl: "https://ollama.com", apiKeyEnv: "OLLAMA_API_KEY", minWaitSeconds: 900, model: "m",
       tierMap: { opus: undefined, sonnet: undefined, haiku: undefined },
       tierEffort: { opus: undefined, sonnet: undefined, haiku: undefined },
-      contextTokens: 1_048_576, keyRequired: true,
+      contextTokens: 1_600_000, keyRequired: true,
       autoTierMap: false,
       spill: null,
     });

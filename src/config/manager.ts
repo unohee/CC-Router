@@ -309,8 +309,8 @@ export interface ProxyConfig {
    *  Absent, or `enabled !== true`, leaves routing untouched. The API key is
    *  read from `process.env[apiKeyEnv]` per request and is never stored here.
    *  Defaults: baseUrl "https://ollama.com", apiKeyEnv "OLLAMA_API_KEY",
-   *  minWaitSeconds 900, contextTokens 1048576 (compared against the bytes/2
-   *  estimate, which runs about twice the real token count). */
+   *  minWaitSeconds 900, contextTokens 1600000 (compared against the
+   *  BYTES_PER_TOKEN estimate, which runs about 1.5x the real token count). */
   ollamaFallback?: OllamaFallbackConfig;
   /** OpenGateway (Anthropic-compatible /v1/messages) as a fallback when every
    *  Claude seat is blocked. Same shape as ollamaFallback; tried after it.
