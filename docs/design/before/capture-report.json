@@ -1,0 +1,864 @@
+{
+  "source": "live router, anonymized",
+  "page": "/cc-router/dashboard",
+  "capturedAt": "2026-12-16T11:56:44.222Z",
+  "variants": {
+    "desktop-light": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "horizontalOverflow": false,
+      "pageHeight": 4304,
+      "smallTargets": [
+        {
+          "el": "button#r-24h",
+          "w": 41,
+          "h": 23
+        },
+        {
+          "el": "button#r-7d",
+          "w": 35,
+          "h": 23
+        },
+        {
+          "el": "button#r-30d",
+          "w": 42,
+          "h": 23
+        },
+        {
+          "el": "button#m-requests",
+          "w": 71,
+          "h": 23
+        },
+        {
+          "el": "button#m-output",
+          "w": 101,
+          "h": 23
+        },
+        {
+          "el": "button#m-total",
+          "w": 75,
+          "h": 23
+        },
+        {
+          "el": "button#acttable",
+          "w": 100,
+          "h": 27
+        },
+        {
+          "el": "select#faccount",
+          "w": 68,
+          "h": 27
+        },
+        {
+          "el": "select#fmodel",
+          "w": 136,
+          "h": 27
+        },
+        {
+          "el": "input#ferr",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "input#fslow",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1126,
+          "h": 37
+        },
+        {
+          "el": "button#more",
+          "w": 96,
+          "h": 30
+        }
+      ],
+      "fontSizes": [
+        "11px",
+        "12px",
+        "13px",
+        "14px",
+        "18px",
+        "20px"
+      ],
+      "cspViolations": [],
+      "consoleErrors": [],
+      "axe": [
+        {
+          "id": "aria-conditional-attr",
+          "impact": "serious",
+          "help": "ARIA attributes must be used as specified for the element's role",
+          "nodes": 20,
+          "targets": [
+            ".row:nth-child(1)",
+            ".row:nth-child(2)",
+            ".row:nth-child(3)",
+            ".row:nth-child(4)",
+            ".row:nth-child(5)"
+          ]
+        },
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": 5,
+          "targets": [
+            "div[aria-label=\"seat-1 5-hour usage\"]",
+            "div[aria-label=\"seat-2 5-hour usage\"]",
+            "div[aria-label=\"seat-3 5-hour usage\"]",
+            "div[aria-label=\"seat-4 5-hour usage\"]",
+            "div[aria-label=\"seat-5 5-hour usage\"]"
+          ]
+        },
+        {
+          "id": "scrollable-region-focusable",
+          "impact": "serious",
+          "help": "Scrollable region must have keyboard access",
+          "nodes": 1,
+          "targets": [
+            "section[aria-labelledby=\"acc-h\"] > .scroll"
+          ]
+        }
+      ]
+    },
+    "desktop-dark": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "horizontalOverflow": false,
+      "pageHeight": 4304,
+      "smallTargets": [
+        {
+          "el": "button#r-24h",
+          "w": 41,
+          "h": 23
+        },
+        {
+          "el": "button#r-7d",
+          "w": 35,
+          "h": 23
+        },
+        {
+          "el": "button#r-30d",
+          "w": 42,
+          "h": 23
+        },
+        {
+          "el": "button#m-requests",
+          "w": 71,
+          "h": 23
+        },
+        {
+          "el": "button#m-output",
+          "w": 101,
+          "h": 23
+        },
+        {
+          "el": "button#m-total",
+          "w": 75,
+          "h": 23
+        },
+        {
+          "el": "button#acttable",
+          "w": 100,
+          "h": 27
+        },
+        {
+          "el": "select#faccount",
+          "w": 68,
+          "h": 27
+        },
+        {
+          "el": "select#fmodel",
+          "w": 136,
+          "h": 27
+        },
+        {
+          "el": "input#ferr",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "input#fslow",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "button#more",
+          "w": 96,
+          "h": 30
+        }
+      ],
+      "fontSizes": [
+        "11px",
+        "12px",
+        "13px",
+        "14px",
+        "18px",
+        "20px"
+      ],
+      "cspViolations": [],
+      "consoleErrors": [],
+      "axe": [
+        {
+          "id": "aria-conditional-attr",
+          "impact": "serious",
+          "help": "ARIA attributes must be used as specified for the element's role",
+          "nodes": 20,
+          "targets": [
+            ".row:nth-child(1)",
+            ".row:nth-child(2)",
+            ".row:nth-child(3)",
+            ".row:nth-child(4)",
+            ".row:nth-child(5)"
+          ]
+        },
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": 5,
+          "targets": [
+            "div[aria-label=\"seat-1 5-hour usage\"]",
+            "div[aria-label=\"seat-2 5-hour usage\"]",
+            "div[aria-label=\"seat-3 5-hour usage\"]",
+            "div[aria-label=\"seat-4 5-hour usage\"]",
+            "div[aria-label=\"seat-5 5-hour usage\"]"
+          ]
+        },
+        {
+          "id": "scrollable-region-focusable",
+          "impact": "serious",
+          "help": "Scrollable region must have keyboard access",
+          "nodes": 1,
+          "targets": [
+            "section[aria-labelledby=\"acc-h\"] > .scroll"
+          ]
+        }
+      ]
+    },
+    "phone-light": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "pageHeight": 13797,
+      "smallTargets": [
+        {
+          "el": "button#r-24h",
+          "w": 41,
+          "h": 23
+        },
+        {
+          "el": "button#r-7d",
+          "w": 35,
+          "h": 23
+        },
+        {
+          "el": "button#r-30d",
+          "w": 42,
+          "h": 23
+        },
+        {
+          "el": "button#m-requests",
+          "w": 71,
+          "h": 23
+        },
+        {
+          "el": "button#m-output",
+          "w": 101,
+          "h": 23
+        },
+        {
+          "el": "button#m-total",
+          "w": 75,
+          "h": 23
+        },
+        {
+          "el": "button#acttable",
+          "w": 100,
+          "h": 27
+        },
+        {
+          "el": "select#faccount",
+          "w": 68,
+          "h": 27
+        },
+        {
+          "el": "select#fmodel",
+          "w": 136,
+          "h": 27
+        },
+        {
+          "el": "input#ferr",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "input#fslow",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "button#more",
+          "w": 96,
+          "h": 30
+        }
+      ],
+      "fontSizes": [
+        "11px",
+        "12px",
+        "13px",
+        "14px",
+        "18px",
+        "20px"
+      ],
+      "cspViolations": [],
+      "consoleErrors": [],
+      "axe": [
+        {
+          "id": "aria-conditional-attr",
+          "impact": "serious",
+          "help": "ARIA attributes must be used as specified for the element's role",
+          "nodes": 20,
+          "targets": [
+            ".row:nth-child(1)",
+            ".row:nth-child(2)",
+            ".row:nth-child(3)",
+            ".row:nth-child(4)",
+            ".row:nth-child(5)"
+          ]
+        },
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": 5,
+          "targets": [
+            "div[aria-label=\"seat-1 5-hour usage\"]",
+            "div[aria-label=\"seat-2 5-hour usage\"]",
+            "div[aria-label=\"seat-3 5-hour usage\"]",
+            "div[aria-label=\"seat-4 5-hour usage\"]",
+            "div[aria-label=\"seat-5 5-hour usage\"]"
+          ]
+        }
+      ]
+    },
+    "phone-dark": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "horizontalOverflow": false,
+      "pageHeight": 13818,
+      "smallTargets": [
+        {
+          "el": "button#r-24h",
+          "w": 41,
+          "h": 23
+        },
+        {
+          "el": "button#r-7d",
+          "w": 35,
+          "h": 23
+        },
+        {
+          "el": "button#r-30d",
+          "w": 42,
+          "h": 23
+        },
+        {
+          "el": "button#m-requests",
+          "w": 71,
+          "h": 23
+        },
+        {
+          "el": "button#m-output",
+          "w": 101,
+          "h": 23
+        },
+        {
+          "el": "button#m-total",
+          "w": 75,
+          "h": 23
+        },
+        {
+          "el": "button#acttable",
+          "w": 100,
+          "h": 27
+        },
+        {
+          "el": "select#faccount",
+          "w": 68,
+          "h": 27
+        },
+        {
+          "el": "select#fmodel",
+          "w": 136,
+          "h": 27
+        },
+        {
+          "el": "input#ferr",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "input#fslow",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "button#more",
+          "w": 96,
+          "h": 30
+        }
+      ],
+      "fontSizes": [
+        "11px",
+        "12px",
+        "13px",
+        "14px",
+        "18px",
+        "20px"
+      ],
+      "cspViolations": [],
+      "consoleErrors": [],
+      "axe": [
+        {
+          "id": "aria-conditional-attr",
+          "impact": "serious",
+          "help": "ARIA attributes must be used as specified for the element's role",
+          "nodes": 20,
+          "targets": [
+            ".row:nth-child(1)",
+            ".row:nth-child(2)",
+            ".row:nth-child(3)",
+            ".row:nth-child(4)",
+            ".row:nth-child(5)"
+          ]
+        },
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": 5,
+          "targets": [
+            "div[aria-label=\"seat-1 5-hour usage\"]",
+            "div[aria-label=\"seat-2 5-hour usage\"]",
+            "div[aria-label=\"seat-3 5-hour usage\"]",
+            "div[aria-label=\"seat-4 5-hour usage\"]",
+            "div[aria-label=\"seat-5 5-hour usage\"]"
+          ]
+        }
+      ]
+    },
+    "desktop-forced-colors": {
+      "scrollWidth": 1280,
+      "clientWidth": 1280,
+      "horizontalOverflow": false,
+      "pageHeight": 4310,
+      "smallTargets": [
+        {
+          "el": "button#r-24h",
+          "w": 45,
+          "h": 27
+        },
+        {
+          "el": "button#r-7d",
+          "w": 35,
+          "h": 27
+        },
+        {
+          "el": "button#r-30d",
+          "w": 42,
+          "h": 27
+        },
+        {
+          "el": "button#m-requests",
+          "w": 75,
+          "h": 27
+        },
+        {
+          "el": "button#m-output",
+          "w": 101,
+          "h": 27
+        },
+        {
+          "el": "button#m-total",
+          "w": 75,
+          "h": 27
+        },
+        {
+          "el": "button#acttable",
+          "w": 100,
+          "h": 27
+        },
+        {
+          "el": "select#faccount",
+          "w": 68,
+          "h": 27
+        },
+        {
+          "el": "select#fmodel",
+          "w": 136,
+          "h": 27
+        },
+        {
+          "el": "input#ferr",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "input#fslow",
+          "w": 13,
+          "h": 13
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "tr",
+          "w": 1076,
+          "h": 37
+        },
+        {
+          "el": "button#more",
+          "w": 96,
+          "h": 30
+        }
+      ],
+      "fontSizes": [
+        "11px",
+        "12px",
+        "13px",
+        "14px",
+        "18px",
+        "20px"
+      ],
+      "cspViolations": [],
+      "consoleErrors": [],
+      "axe": [
+        {
+          "id": "aria-conditional-attr",
+          "impact": "serious",
+          "help": "ARIA attributes must be used as specified for the element's role",
+          "nodes": 20,
+          "targets": [
+            ".row:nth-child(1)",
+            ".row:nth-child(2)",
+            ".row:nth-child(3)",
+            ".row:nth-child(4)",
+            ".row:nth-child(5)"
+          ]
+        },
+        {
+          "id": "aria-required-attr",
+          "impact": "critical",
+          "help": "Required ARIA attributes must be provided",
+          "nodes": 5,
+          "targets": [
+            "div[aria-label=\"seat-1 5-hour usage\"]",
+            "div[aria-label=\"seat-2 5-hour usage\"]",
+            "div[aria-label=\"seat-3 5-hour usage\"]",
+            "div[aria-label=\"seat-4 5-hour usage\"]",
+            "div[aria-label=\"seat-5 5-hour usage\"]"
+          ]
+        },
+        {
+          "id": "scrollable-region-focusable",
+          "impact": "serious",
+          "help": "Scrollable region must have keyboard access",
+          "nodes": 1,
+          "targets": [
+            "section[aria-labelledby=\"acc-h\"] > .scroll"
+          ]
+        }
+      ]
+    }
+  }
+}
