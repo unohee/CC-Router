@@ -8,10 +8,11 @@ import { connect, createServer, type Socket } from "node:net";
  *
  * The range sits below the kernel's ephemeral range (Linux 32768–60999, macOS and
  * Windows 49152–65535), so no listen(0) or outgoing connection takes a port between
- * the pick and the child's bind, and below Kubernetes' NodePort range (30000–32767):
- * kube-proxy redirects loopback connections to a NodePort without any local listener,
- * so a bind there succeeds while the test's requests reach a pod instead (a k3s host
- * answered with a SOCKS5 refusal, 05 FF).
+ * the pick and the child's bind, and below Kubernetes' NodePort range (30000–32767).
+ * A NAT rule can send loopback connections for a port elsewhere while nothing local
+ * listens on it, so a bind there succeeds and the test's requests reach another
+ * server: on a k3s host, 30081–30084 answered with a SOCKS5 refusal (05 FF). Any
+ * redirect, in this range or not, fails the self-connect check.
  *
  * Test workers are separate processes, and other test runs share the host. A claim is a
  * UDP socket bound to the same number: the bind is atomic across processes, it does not

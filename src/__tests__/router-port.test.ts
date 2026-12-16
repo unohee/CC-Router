@@ -37,8 +37,11 @@ async function release(c: Claimer): Promise<void> {
   await exited;
 }
 
+const OUTSIDE_ROUTER_PORTS = { low: 15_000, high: ROUTER_PORTS.low };
+
 function window(size: number): { low: number; high: number } {
-  const low = ROUTER_PORTS.low + Math.floor(Math.random() * (ROUTER_PORTS.high - ROUTER_PORTS.low - size));
+  const { low: from, high: to } = OUTSIDE_ROUTER_PORTS;
+  const low = from + Math.floor(Math.random() * (to - from - size));
   return { low, high: low + size };
 }
 
