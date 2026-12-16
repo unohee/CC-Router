@@ -6,7 +6,14 @@
   let { view }: { view: DiagnosticsView } = $props();
 
   const OPEN_KEY = "cc-router.diagnostics.open";
-  let opened = $state(readOpen());
+  const LINK = "#ops";
+  let opened = $state(readOpen() || window.location.hash === LINK);
+
+  $effect(() => {
+    const follow = () => { if (window.location.hash === LINK) opened = true; };
+    window.addEventListener("hashchange", follow);
+    return () => window.removeEventListener("hashchange", follow);
+  });
 
   function readOpen(): boolean {
     try {
@@ -17,7 +24,9 @@
   }
 
   function remember(e: Event) {
-    opened = (e.currentTarget as HTMLDetailsElement).open;
+    const now = (e.currentTarget as HTMLDetailsElement).open;
+    if (now === opened) return;
+    opened = now;
     try {
       window.localStorage.setItem(OPEN_KEY, opened ? "1" : "0");
     } catch {
@@ -25,7 +34,7 @@
     }
   }
 
-  const foot = "m-0 max-w-[70ch] text-[12px] leading-snug text-muted-foreground";
+  const foot = "m-0 max-w-[56ch] text-[12px] leading-snug text-muted-foreground";
 </script>
 
 {#snippet kv(rows: KV[], id: string)}
@@ -50,7 +59,7 @@
   <section id="ops" aria-labelledby="ops-h">
     <details id="opsdet" open={opened} ontoggle={remember} class="group">
       <summary
-        class="flex cursor-pointer list-none flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm py-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
+        class="flex cursor-pointer list-none flex-wrap items-baseline gap-x-3 gap-y-1 rounded-sm py-2 pointer-coarse:min-h-11 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"
       >
         <span aria-hidden="true" class="w-[1em] text-muted-foreground group-open:rotate-90">▸</span>
         <h2 id="ops-h" class="m-0 text-[15px] font-semibold">Diagnostics</h2>

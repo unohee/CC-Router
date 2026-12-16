@@ -65,10 +65,10 @@
             {#each view.models as m (m)}<option value={m}>{m}</option>{/each}
           </select>
         </label>
-        <label class="inline-flex items-center gap-2 pointer-coarse:min-h-11">
+        <label class="inline-flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
           <input id="ferr" type="checkbox" class="size-4 accent-foreground" bind:checked={filter.errors} /> Errors only
         </label>
-        <label class="inline-flex items-center gap-2 pointer-coarse:min-h-11">
+        <label class="inline-flex min-h-8 items-center gap-2 pointer-coarse:min-h-11">
           <input id="fslow" type="checkbox" class="size-4 accent-foreground" bind:checked={filter.slow} disabled={p95 === null} /> Slower than p95
         </label>
       </div>

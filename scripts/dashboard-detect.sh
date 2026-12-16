@@ -8,6 +8,7 @@
 #   scripts/dashboard-detect.sh [path]      (default path: /cc-router/next)
 #
 # The binary is $IMPECCABLE, else ~/.claude/skills/impeccable/scripts/impeccable.
+# Each state is also read at path#ops, which opens the folded Diagnostics section.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -42,25 +43,30 @@ for state in "${states[@]}"; do
     sleep 0.2
   done
   test -n "$url" || fail "fixture server for $state did not start"
+  for view in page ops; do
+  target=$path
+  test "$view" = ops && target="$path#ops"
   for vp in "${viewports[@]}"; do
-    out="$work/$state-$vp.json"
+    label="$state $view $vp"
+    out="$work/$state-$view-$vp.json"
     set +e
-    "$bin" detect --json --no-advisory --viewport "$vp" "$url$path" >"$out" 2>"$work/err"
+    "$bin" detect --json --no-advisory --viewport "$vp" "$url$target" >"$out" 2>"$work/err"
     code=$?
     set -e
     n=$(node -e 'try { const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")); console.log(Array.isArray(r) ? r.length : -1) } catch { console.log(-1) }' "$out")
     case "$code" in
-      0) test "$n" -eq 0 || fail "detector exited 0 with $n finding(s) for $state at $vp" ;;
-      2) test "$n" -gt 0 || { cat "$work/err" >&2; fail "detector reported findings but listed none for $state at $vp"; } ;;
-      *) cat "$work/err" >&2; fail "detector failed for $state at $vp (exit $code)" ;;
+      0) test "$n" -eq 0 || fail "detector exited 0 with $n finding(s) for $label" ;;
+      2) test "$n" -gt 0 || { cat "$work/err" >&2; fail "detector reported findings but listed none for $label"; } ;;
+      *) cat "$work/err" >&2; fail "detector failed for $label (exit $code)" ;;
     esac
     if test "$code" -eq 2; then
       findings=$((findings + n))
-      printf '[detect] %s %s: %s finding(s)\n' "$state" "$vp" "$n"
+      printf '[detect] %s: %s finding(s)\n' "$label" "$n"
       node -e 'for (const f of JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))) console.log(`  [${f.antipattern}] ${f.selector ?? ""} ${f.snippet ?? ""}`)' "$out"
     else
-      printf '[detect] %s %s: clean\n' "$state" "$vp"
+      printf '[detect] %s: clean\n' "$label"
     fi
+  done
   done
   kill "$server_pid" 2>/dev/null || true
   wait "$server_pid" 2>/dev/null || true
@@ -68,4 +74,4 @@ for state in "${states[@]}"; do
 done
 
 test "$findings" -eq 0 || fail "$findings detector finding(s)"
-printf '[detect] clean: %d states x %d viewports\n' "${#states[@]}" "${#viewports[@]}"
+printf '[detect] clean: %d states x 2 views x %d viewports\n' "${#states[@]}" "${#viewports[@]}"
