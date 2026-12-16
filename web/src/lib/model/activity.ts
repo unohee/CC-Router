@@ -31,18 +31,10 @@ export function validSeries(d: unknown, asked: SeriesRange): UsageSeries | null 
   return d as UsageSeries;
 }
 
-/** A reply is drawn only if it answers the newest request, for the range still on screen. */
 export function isCurrentAnswer(ticket: number, latestTicket: number, askedRange: SeriesRange, shownRange: SeriesRange): boolean {
   return ticket === latestTicket && askedRange === shownRange;
 }
 
-// ─── Colours ──────────────────────────────────────────────────────────────────
-
-/**
- * Colour slots follow a model's identity, so a refresh or a range change never
- * repaints a model that is still on screen. Slots 0-7 are the eight series
- * colours; past eight a model reuses a colour with a texture over it.
- */
 export class SlotMap {
   #slots = new Map<string, number>();
   slotOf(x: SeriesInfo): number {
@@ -57,9 +49,7 @@ export class SlotMap {
 }
 
 export interface Swatch {
-  /** 1-8 for --chart-N, or 0 for "Other models". */
   color: number;
-  /** Set for a model past the eighth: its pattern id. */
   pattern: string | null;
 }
 
@@ -75,8 +65,6 @@ export function swatchOf(x: SeriesInfo, slots: SlotMap): Swatch {
 export function seriesName(x: SeriesInfo): string {
   return x.other ? "Other models" : providerName(x.model, x.provider);
 }
-
-// ─── Numbers and words ────────────────────────────────────────────────────────
 
 export function niceMax(v: number): number {
   if (!(v > 0)) return 1;
@@ -120,15 +108,12 @@ export function totalsLine(d: UsageSeries): { lead: string; rest: string } {
   return { lead: r[0].toUpperCase() + r.slice(1), rest: parts.join(" · ") };
 }
 
-/** Arrow keys read one step at a time from the newest; Home and End jump to the ends. */
 export function nextPoint(index: number, key: string, count: number): number | null {
   const next = key === "ArrowLeft" ? (index < 0 ? count - 1 : index - 1)
     : key === "ArrowRight" ? (index < 0 ? count - 1 : index + 1)
     : key === "Home" ? 0 : key === "End" ? count - 1 : null;
   return next === null ? null : Math.max(0, Math.min(count - 1, next));
 }
-
-// ─── Geometry ─────────────────────────────────────────────────────────────────
 
 export interface Segment {
   series: number;
@@ -179,7 +164,6 @@ function barsOf(d: UsageSeries, metric: Metric, swatches: Swatch[], slot: number
     const used = values.flatMap((v, k) => (v > 0 ? [k] : []));
     const segments = used.map((k, j) => {
       const h = (values[k] / max) * plot;
-      // A sliver of the card between stacked segments, where there is room for one.
       const drawn = j < used.length - 1 && h > 3 ? h - 1 : h;
       const seg: Segment = { series: k, swatch: swatches[k], y: base - h, h: Math.max(0.5, drawn), title: `${seriesName(d.series[k])} — ${metricValue(values[k], metric)}` };
       base -= h;
@@ -189,7 +173,6 @@ function barsOf(d: UsageSeries, metric: Metric, swatches: Swatch[], slot: number
   });
 }
 
-/** Step labels along the bottom, spaced so they never touch. */
 function axisLabels(d: UsageSeries, slot: number): ChartGeometry["xLabels"] {
   const n = d.points.length;
   const labels: ChartGeometry["xLabels"] = [];
@@ -209,7 +192,6 @@ function axisLabels(d: UsageSeries, slot: number): ChartGeometry["xLabels"] {
 
 export function chartGeometry(d: UsageSeries, metric: Metric, slots: SlotMap, available: number): ChartGeometry {
   const n = d.points.length;
-  // At least 4 px a step: 168 hours become a sideways scroll on a phone, not bars too thin to aim at.
   const width = Math.max(available || 720, LEFT + RIGHT + n * 4, 300);
   const plot = HEIGHT - TOP - BOTTOM;
   const slot = (width - LEFT - RIGHT) / Math.max(1, n);
@@ -230,8 +212,6 @@ export function chartGeometry(d: UsageSeries, metric: Metric, slots: SlotMap, av
   };
 }
 
-// ─── Legend and table ─────────────────────────────────────────────────────────
-
 export interface LegendRow {
   key: string;
   name: string;
@@ -239,11 +219,6 @@ export interface LegendRow {
   value: string;
 }
 
-/**
- * Only models used inside the range being drawn, and nothing whose share would
- * print as 0 %. No numbers in front of the names: the colours are fixed slots,
- * and numbered slots with gaps read as a ranking (audit F-11).
- */
 export function legendRows(d: UsageSeries, metric: Metric, slots: SlotMap): LegendRow[] {
   const sums = d.series.map(() => 0);
   let all = 0;

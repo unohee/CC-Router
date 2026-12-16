@@ -4,7 +4,6 @@ export function num(n: number | undefined | null): string {
   return compact.format(n || 0);
 }
 
-/** "4d 7h", "2h 36m", "4m", "12s": the legacy page's duration, kept so the two pages read alike. */
 export function dur(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));
   const d = Math.floor(s / 86_400);
@@ -20,7 +19,6 @@ export function ago(ts: number | undefined, now: number): string {
   return ts && ts > 0 ? `${dur(now - ts)} ago` : "never";
 }
 
-/** Milliseconds under a second, seconds to one place under a minute, then a duration. */
 export function secs(ms: number | null | undefined): string {
   if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
   if (ms < 1000) return `${Math.round(ms)} ms`;
@@ -28,7 +26,6 @@ export function secs(ms: number | null | undefined): string {
   return dur(ms);
 }
 
-/** One decimal below 10 %, where the difference matters. */
 export function rate(x: number): string {
   return x < 0.1 && x > 0 ? `${(x * 100).toFixed(1)}%` : `${Math.round(x * 100)}%`;
 }

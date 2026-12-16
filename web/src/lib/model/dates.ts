@@ -1,7 +1,7 @@
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
-/** A calendar date the router already resolved in the viewer's zone, read from its parts, never parsed as an instant. */
+/** Read from its parts: `Date` parses "YYYY-MM-DD" as UTC midnight, the previous day anywhere west of UTC. */
 export function dayLabel(date: string): string {
   const [y, m, d] = date.split("-").map(Number);
   const weekday = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
@@ -34,7 +34,6 @@ function formatter(tz: string): Intl.DateTimeFormat {
   return f;
 }
 
-/** An instant's wall-clock parts in the zone the series was asked for (the viewer's), independent of the machine running this. */
 export function zoned(ms: number, tz: string): ZonedParts {
   const parts = Object.fromEntries(formatter(tz).formatToParts(new Date(ms)).map(p => [p.type, p.value]));
   return {
@@ -47,13 +46,11 @@ export function zoned(ms: number, tz: string): ZonedParts {
 
 export const pad2 = (n: number) => (n < 10 ? `0${n}` : String(n));
 
-/** "Tue, Dec 16 · 14:00" */
 export function hourLabelLong(ms: number, tz: string): string {
   const z = zoned(ms, tz);
   return `${DAYS[z.weekday]}, ${MONTHS[z.month]} ${z.day} · ${pad2(z.hour)}:00`;
 }
 
-/** The viewer's IANA zone, or "" when the browser cannot say. */
 export function viewerZone(): string {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone || "";

@@ -14,7 +14,6 @@ function validTotals(t: unknown): boolean {
   return isNum(x.total) && isNum(x.input) && isNum(x.output) && isNum(x.cacheRead) && isNum(x.cacheCreation) && isNum(x.requests);
 }
 
-/** The reply is checked before any of it is drawn: a wrong shape (an error page, an older router) is "unexpected response", never half a page. */
 export function validUsage(d: unknown): UsageSummary | null {
   if (!d || typeof d !== "object") return null;
   const u = d as Record<string, unknown>;
@@ -40,7 +39,6 @@ export function validUsage(d: unknown): UsageSummary | null {
   return d as UsageSummary;
 }
 
-/** Incidents came later than the token history: a missing or bad block hides only its own card. */
 export function validIncidents(v: unknown): IncidentSummary | null {
   if (!v || typeof v !== "object") return null;
   const s = v as Record<string, unknown>;
@@ -52,7 +50,6 @@ export function validIncidents(v: unknown): IncidentSummary | null {
   return v as IncidentSummary;
 }
 
-/** A share that would round to 0 % is "<1%", never "0%". */
 export function pct(x: number): string {
   return x > 0 && x < 0.005 ? "<1%" : `${Math.round(x * 100)}%`;
 }
@@ -84,8 +81,6 @@ export function historyFailure(reason: string, okAt: number, now: number): strin
   return `Token history is unavailable (${reason}).${okAt ? ` Showing data from ${dur(now - okAt)} ago.` : ""}`;
 }
 
-// ─── The grid of days ─────────────────────────────────────────────────────────
-
 export type HeatLevel = "none" | "zero" | "1" | "2" | "3" | "4";
 
 export interface DaySquare {
@@ -93,7 +88,6 @@ export interface DaySquare {
   date: string;
   level: HeatLevel;
   text: string;
-  /** Column (week) and row (weekday, Sunday first), both from 1. */
   col: number;
   row: number;
 }
@@ -124,7 +118,6 @@ export function heatmapView(d: UsageSummary): HeatmapView {
     squares.push({ kind: "day", date: c.date, level, text: dayText(c), col: Math.floor(i / 7) + 1, row: (i % 7) + 1 });
   });
   const weeks = Math.ceil(d.cells.length / 7);
-  // A month is named over the column where it first appears, unless that would sit on top of the previous name.
   const months: HeatmapView["months"] = [];
   let lastCol = -3;
   let lastMonth = -1;
@@ -155,7 +148,6 @@ export function heatmapView(d: UsageSummary): HeatmapView {
   };
 }
 
-/** Arrow keys move a day or a week through the grid; Home and End jump to the ends. */
 export function nextDay(index: number, key: string, count: number): number | null {
   const step = key === "ArrowLeft" ? -7 : key === "ArrowRight" ? 7 : key === "ArrowUp" ? -1 : key === "ArrowDown" ? 1 : null;
   if (key === "Home") return 0;
@@ -164,11 +156,8 @@ export function nextDay(index: number, key: string, count: number): number | nul
   return Math.max(0, Math.min(count - 1, index + step));
 }
 
-// ─── Models and details ───────────────────────────────────────────────────────
-
 export interface ShareRow {
   name: string;
-  /** Bar width: the share, but at least 2 % for anything used, so a used model is never an empty bar. */
   width: number;
   valueNow: number;
   value: string;
@@ -204,8 +193,6 @@ export function detailsView(d: UsageSummary) {
     mixEmpty: t.total <= 0 ? `No usage in the last ${x.windowDays} days.` : null,
   };
 }
-
-// ─── Incidents ────────────────────────────────────────────────────────────────
 
 export interface IncidentsView {
   facts: { label: string; value: string; title: string }[];

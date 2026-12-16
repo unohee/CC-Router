@@ -86,7 +86,6 @@ const STATE_TEXT: Record<string, string> = {
   off: "disabled", expired: "token expired", relogin: "needs re-login", limited: "rate limited", unhealthy: "unhealthy", hot: "hot", ok: "ok",
 };
 
-/** The router holds a seat whose included quota is spent off the rotation, so nothing is billed to extra usage. */
 function overageSpent(a: AccountView): boolean {
   const rl = a.rateLimits;
   if (!rl) return false;
@@ -106,7 +105,6 @@ export function accountStatus(a: AccountView, ctx: Ctx): Mark {
   return { tone: TONE_OF[s.rung], glyph: GLYPH_OF[s.rung], text };
 }
 
-/** A few errors an hour are background on a busy pool; one in twenty is not. */
 const ERR_LOUD = 0.05;
 
 function errMark(x: PerfStat): Mark | null {
@@ -285,7 +283,6 @@ export function accountsView(h: HealthView, sev: PoolSeverity | null, perf: Perf
   if (h.opengatewayFallback) rows.push(openGatewayRow(h.opengatewayFallback, ctx));
   const ollamaOn = !!h.ollamaFallback && h.ollamaFallback.enabled === true;
   if (ollamaOn) rows.push(ollamaRow(h.ollamaFallback as OllamaView, ctx));
-  // Counted by the Status column's rule: health's own `healthy` stays true through a cooldown.
   const okCount = rows.filter(r => r.kind === "seat" && r.status.tone === "ok").length;
   return { rows, summary: `${okCount} of ${accounts.length}${ollamaOn ? " subscription accounts ok" : " ok"}` };
 }

@@ -8,9 +8,7 @@ export class HealthPoll {
   data = $state<HealthView | null>(null);
   okAt = $state(0);
   failure = $state<string | null>(null);
-  /** The router's clock, for countdowns to times the router sent. */
   now = $state(Date.now());
-  /** This machine's clock, for ages of things this page did (okAt and the history's own fetches). */
   localNow = $state(Date.now());
   #skew = 0;
   #timer: ReturnType<typeof setTimeout> | undefined;

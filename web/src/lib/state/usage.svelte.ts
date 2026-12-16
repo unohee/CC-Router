@@ -22,7 +22,6 @@ async function getJson(url: string): Promise<unknown> {
   }
 }
 
-/** Load now, then every minute while the tab is visible, and on return to a tab whose data is over 30 s old. */
 function refreshEveryMinute(load: () => Promise<void>, okAt: () => number): () => void {
   void load();
   const timer = setInterval(() => { if (!document.hidden) void load(); }, REFRESH_MS);
@@ -33,7 +32,6 @@ function refreshEveryMinute(load: () => Promise<void>, okAt: () => number): () =
 
 const reasonOf = (err: unknown) => (err instanceof Error ? (err.name === "AbortError" ? "timed out" : err.message) : String(err));
 
-/** The token history: a request of its own, so a slow or missing history never turns into "can't reach the router". */
 export class UsageHistory {
   data = $state<UsageSummary | null>(null);
   okAt = $state(0);
@@ -62,7 +60,6 @@ export class UsageHistory {
   }
 }
 
-/** The activity chart's series. The measure switches locally; the range asks again, and an answer for a range already left is dropped. */
 export class ActivitySeries {
   range = $state<SeriesRange>("24h");
   metric = $state<Metric>("requests");

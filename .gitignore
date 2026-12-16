@@ -45,6 +45,5 @@ coverage/
 # Temp files
 *.tmp
 
-# Playwright
 test-results/
 playwright-report/

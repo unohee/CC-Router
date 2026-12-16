@@ -17,9 +17,7 @@ export interface NoReading {
 export interface Reading {
   kind: "reading";
   label: string;
-  /** As reported, which can pass 100. */
   pct: number;
-  /** Bounded to the track. */
   fillPct: number;
   fill: Tone | "normal";
   mark: Mark | null;
@@ -40,7 +38,6 @@ const WHY: Record<string, string> = {
 
 export const WINDOW_LABEL: Record<WindowKey, string> = { fiveHour: "5-hour", sevenDay: "7-day" };
 
-/** The meter colour by the cut-offs the router sent; without them, no colour of its own. */
 export function fillTone(util: number, sev: PoolSeverity | null): Tone | "normal" {
   const t = sev?.thresholds;
   if (!t) return "normal";

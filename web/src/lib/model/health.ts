@@ -2,7 +2,6 @@ import type { AccountRung, AccountState, PoolSeverity, Rung } from "../../../../
 
 export type { AccountRung, AccountState, PoolSeverity, Rung };
 
-/** The parts of `/cc-router/health` this page reads. Every field is optional: an older router sends less. */
 export interface RateLimitsView {
   status?: string;
   fiveHourUtil?: number;
@@ -133,7 +132,6 @@ export { isNum };
 
 const RUNGS: Record<string, true> = { ok: true, watch: true, problem: true, off: true };
 
-/** The router's verdict, or null when it is missing or malformed: an unknown verdict is never read as health. */
 export function validSeverity(v: unknown): PoolSeverity | null {
   if (!v || typeof v !== "object") return null;
   const s = v as Record<string, unknown>;
@@ -157,7 +155,6 @@ function validStat(x: unknown): x is PerfStat {
   return (["errorRate", "p50Ms", "p95Ms", "outputTokensPerSecond"] as const).every(k => s[k] === null || isNum(s[k]));
 }
 
-/** The last hour's figures, or null when the router sends none or sends them malformed. */
 export function validPerf(p: unknown): PerfView | null {
   if (!p || typeof p !== "object") return null;
   const v = p as Record<string, unknown>;
@@ -177,7 +174,6 @@ function validBalanceSeat(x: unknown): x is BalanceSeatView {
     && !!size && isNum(size.relative) && typeof size.source === "string";
 }
 
-/** What placement sees for one seat under the balance rules; null under legacy rules or when malformed. */
 export function balanceSeatOf(h: HealthView, id: string): BalanceSeatView | null {
   const b = h.balance;
   if (!b || b.rules !== "balance" || !Array.isArray(b.seats)) return null;

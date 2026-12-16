@@ -3,13 +3,10 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import type { Express, Request, Response } from "express";
 
-/** Where the rebuilt dashboard is served while it reaches parity with the legacy page. */
 export const WEB_APP_PATH = "/cc-router/next";
-/** The bundle's base (web/vite.config.ts `base`); index.html references every asset under it. */
 export const WEB_ASSETS_PATH = "/cc-router/ui";
 
 /**
- * The bundle loads only its own files: no inline script or style, no other origin.
  * Svelte and bits-ui write dynamic styles through the CSSOM (`element.style`),
  * which `style-src` does not govern, so `'unsafe-inline'` is not needed.
  */

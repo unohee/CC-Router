@@ -35,7 +35,6 @@ test "$healthy" -ge 1 || fail "no healthy account"
 code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/cc-router/dashboard")
 test "$code" = 200 || fail "dashboard answered $code"
 
-# The rebuilt dashboard: its page, the bundle it references, and a CSP without 'unsafe-inline'.
 next_headers=$(mktemp)
 next_page=$(curl -sf --max-time 10 -D "$next_headers" "$base/cc-router/next") || { rm -f "$next_headers"; fail "/cc-router/next did not answer 200"; }
 next_csp=$(grep -i '^content-security-policy:' "$next_headers" | tr -d '\r')

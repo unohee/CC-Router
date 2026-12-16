@@ -19,7 +19,6 @@ export interface StripView {
   reasons: string[];
 }
 
-/** The verdict as the router decided it; this page never re-derives one. */
 export function stripView(sev: PoolSeverity | null): StripView {
   if (!sev) {
     return { level: "unknown", tone: "muted", glyph: "?", verdict: "Status unknown", reasons: ["The router sent no status verdict."] };

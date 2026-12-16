@@ -6,7 +6,6 @@ export function headerMeta(h: HealthView): string {
   return `${h.mode ?? "router"} → ${h.target ?? "?"}${up}`;
 }
 
-/** Counters reset with the router; context for the accounts, never a headline. */
 export function sinceLine(h: HealthView): string {
   const req = h.totalRequests ?? 0;
   const err = h.totalErrors ?? 0;
@@ -17,12 +16,10 @@ export function sinceLine(h: HealthView): string {
     + ` · ${num(refreshes)} ${refreshes === 1 ? "token refresh" : "token refreshes"}`;
 }
 
-/** The banner's live part: why the router cannot be reached. Announced once, not every second. */
 export function outageReason(reason: string): string {
   return `Can't reach the router (${reason}).`;
 }
 
-/** While the router cannot be reached the last verdict would read as reassurance, so the page says how old its data is. */
 export function outageAge(okAt: number, now: number): string {
   return okAt ? `Showing data from ${dur(now - okAt)} ago.` : "";
 }
