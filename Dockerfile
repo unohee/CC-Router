@@ -7,6 +7,8 @@ RUN npm ci
 
 COPY tsconfig.json ./
 COPY src/ ./src/
+COPY web/ ./web/
+COPY scripts/write-build-info.mjs ./scripts/
 RUN npm run build
 
 # ── Runtime stage ─────────────────────────────────────────────────────────────

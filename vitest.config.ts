@@ -19,6 +19,7 @@ export default defineConfig({
       // One shared budget instead of per-test numbers that drifted (12–40 s).
       // The longest test boots three routers in sequence, plus its own waits.
       { extends: true, test: { name: "process", include: [PROCESS_TESTS], testTimeout: 4 * ROUTER_BOOT_MS, hookTimeout: 4 * ROUTER_BOOT_MS } },
+      { extends: true, test: { name: "web", include: ["web/src/**/*.test.ts"] } },
     ],
     coverage: {
       provider: "v8",

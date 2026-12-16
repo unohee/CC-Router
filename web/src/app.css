@@ -1,0 +1,170 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/public-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root {
+  --radius: 0.5rem;
+
+  --background: #eef2f5;
+  --foreground: #0e1621;
+  --card: #ffffff;
+  --card-foreground: #0e1621;
+  --popover: #ffffff;
+  --popover-foreground: #0e1621;
+  --primary: #1d5bd8;
+  --primary-foreground: #ffffff;
+  --secondary: #e3e9f0;
+  --secondary-foreground: #0e1621;
+  --muted: #e3e9f0;
+  --muted-foreground: #4a5868;
+  --accent: #e3e9f0;
+  --accent-foreground: #0e1621;
+  --destructive: #c8322b;
+  --border: #d3dbe4;
+  --input: #7d8a99;
+  --ring: #1d5bd8;
+
+  --state-ok: #17794a;
+  --state-watch: #b06a00;
+  --state-watch-ink: #8a5a00;
+  --state-problem: #c8322b;
+  --state-problem-wash: color-mix(in srgb, #c8322b 6%, #ffffff);
+  --state-watch-wash: color-mix(in srgb, #b06a00 7%, #ffffff);
+  --track: #e3e9f0;
+  --track-outline: #7d8a99;
+  --hatch: #7d8a99;
+
+  --chart-1: #1d5bd8;
+  --chart-2: #0f8f8a;
+  --chart-3: #6b7f2a;
+  --chart-4: #5a6b85;
+  --chart-5: #2f8fc8;
+  --chart-6: #8c6d3f;
+  --chart-7: #4e7d5b;
+  --chart-8: #9a5b7a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0f15;
+    --foreground: #e6edf5;
+    --card: #111923;
+    --card-foreground: #e6edf5;
+    --popover: #111923;
+    --popover-foreground: #e6edf5;
+    --primary: #5b9cff;
+    --primary-foreground: #0a0f15;
+    --secondary: #1c2632;
+    --secondary-foreground: #e6edf5;
+    --muted: #1c2632;
+    --muted-foreground: #a3b1c2;
+    --accent: #1c2632;
+    --accent-foreground: #e6edf5;
+    --destructive: #ff6b5e;
+    --border: #263241;
+    --input: #6b7a8c;
+    --ring: #5b9cff;
+
+    --state-ok: #3fbf7f;
+    --state-watch: #f0b43c;
+    --state-watch-ink: #f0b43c;
+    --state-problem: #ff6b5e;
+    --state-problem-wash: color-mix(in srgb, #ff6b5e 10%, #111923);
+    --state-watch-wash: color-mix(in srgb, #f0b43c 9%, #111923);
+    --track: #1c2632;
+    --track-outline: #6b7a8c;
+    --hatch: #6b7a8c;
+  }
+}
+
+@theme inline {
+  --font-sans: "Public Sans Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-ok: var(--state-ok);
+  --color-watch: var(--state-watch);
+  --color-watch-ink: var(--state-watch-ink);
+  --color-problem: var(--state-problem);
+  --color-problem-wash: var(--state-problem-wash);
+  --color-watch-wash: var(--state-watch-wash);
+  --color-track: var(--track);
+  --color-track-outline: var(--track-outline);
+  --color-hatch: var(--hatch);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@utility hatch {
+  background-image: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
+}
+
+@media (forced-colors: active) {
+  .strip[data-level="problem"] {
+    border: 2px solid CanvasText;
+  }
+  .strip[data-level="watch"] {
+    border: 2px dashed CanvasText;
+  }
+  .meter-track {
+    border-color: CanvasText;
+  }
+  .meter-fill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .meter-cap {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .hatch {
+    background-image: none;
+    border: 1px dashed CanvasText;
+  }
+}

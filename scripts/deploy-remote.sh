@@ -91,7 +91,7 @@ if tar --version 2>/dev/null | grep -q bsdtar; then tar_flags=(--no-xattrs --no-
 COPYFILE_DISABLE=1 tar "${tar_flags[@]+"${tar_flags[@]}"}" -czf "$work/release.tgz" -C "$stage" .
 
 listing=$(tar tzf "$work/release.tgz")
-for f in ./dist/cli/index.js ./dist/build-info.json ./dist/continuity/verified-clients.json ./dist/proxy/server.js ./package.json ./package-lock.json; do
+for f in ./dist/cli/index.js ./dist/build-info.json ./dist/continuity/verified-clients.json ./dist/proxy/server.js ./dist/proxy/web-app.js ./dist/web/index.html ./package.json ./package-lock.json; do
   printf '%s\n' "$listing" | grep -qx "$f" || fail "bundle lacks $f"
 done
 if printf '%s\n' "$listing" | grep -q '/\._'; then fail "bundle carries macOS metadata files"; fi
@@ -127,6 +127,10 @@ if test "$mode" = self-test; then
   if grep -q '@[A-Z_]*@' "$work/unit"; then fail "unit has an unrendered placeholder"; fi
   mkdir -p "$work/unpack" && tar xzf "$work/release.tgz" -C "$work/unpack"
   test -x "$work/unpack/dist/cli/index.js" || fail "cli entry is not executable in the bundle"
+  grep -q 'name="cc-router-dashboard"' "$work/unpack/dist/web/index.html" || fail "web bundle index.html lacks the dashboard marker"
+  for asset in $(sed -n 's#.*="/cc-router/ui/\(assets/[^"]*\)".*#\1#p' "$work/unpack/dist/web/index.html"); do
+    test -s "$work/unpack/dist/web/$asset" || fail "web bundle lacks $asset referenced by index.html"
+  done
   say "self-test OK: bundle for $sha ($(du -h "$work/release.tgz" | cut -f1)), unit renders, host script parses"
   exit 0
 fi

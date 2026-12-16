@@ -230,7 +230,7 @@ Selects and checkboxes for the Recent-activity filters, labelled, 44 px tall on 
 
 ### Verdict strip
 Full width, first after the top bar. Clear: ink text with an OK glyph, no border colour. Watch: ochre
-left rule and glyph. Problem: warm-front red border and glyph, a 6% red wash. The words come from the
+border and glyph with a 7% ochre wash (no thick side rule: a side tab reads as decoration). Problem: warm-front red border and glyph, a 6% red wash. The words come from the
 router's `severity`; the strip never computes its own. Forced-colors: Problem 2 px solid, Watch dashed.
 
 ### Quota meter
