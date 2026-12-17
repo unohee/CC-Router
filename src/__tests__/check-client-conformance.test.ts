@@ -63,8 +63,25 @@ describe("check-client-conformance", () => {
       .map((v: { version: string }) => v.version)
       .sort((a: string, b: string) => b.localeCompare(a, undefined, { numeric: true }))[0];
     expect(versions[0]).toBe(newest);
-    // Numeric-aware, not lexicographic: "2.1.9" must sort below "2.1.10".
-    expect([...versions].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))).toEqual([...versions].reverse());
+  });
+
+  it("sorts numerically, not lexicographically, where the two disagree", () => {
+    // The assertion above compares the checker against this same file, so it
+    // stays green even if the comparator regressed to a plain string sort --
+    // every version the router serves today is 2.1.3xx, where the two orders
+    // agree. Only a fixture whose parts have different digit counts separates
+    // them ("2.1.10" sorts above "2.1.9" numerically, below it as a string),
+    // and it also pins the bare-string vs {version} shapes the file allows.
+    const dir = mkdtempSync(join(tmpdir(), "cc-verified-"));
+    const file = join(dir, "verified-clients.json");
+    writeFileSync(file, JSON.stringify({
+      verified: [{ version: "2.1.9" }, { version: "2.1.10" }, { version: "2.1.100" }, "2.2.0"],
+    }));
+    try {
+      expect(checker.verifiedVersions(file)).toEqual(["2.2.0", "2.1.100", "2.1.10", "2.1.9"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("reads the health URL from an environment file when none is passed", () => {
