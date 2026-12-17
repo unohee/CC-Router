@@ -23,9 +23,10 @@ vi.mock("node:fs", async importOriginal => {
 
 import { readUsageFile, writeUsageFile, quarantineUsageFile, createUsageFlusher } from "../config/usage-store.js";
 import { UsageHistory, type UsageFile } from "../proxy/usage-history.js";
+import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 const FILE: UsageFile = { version: 1, since: 1_700_000_000_000, rows: [[1_700_000_000, "anthropic", "m", 1, 2, 3, 4, 1]] };
-const mode = (p: string) => statSync(p).mode & 0o777;
+const mode = modeOf;
 
 let dir: string;
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "cc-router-usage-store-")); fsFault.renameCode = null; });
@@ -36,14 +37,14 @@ describe("writeUsageFile / readUsageFile", () => {
     const path = join(dir, "usage.json");
     expect(writeUsageFile(path, FILE)).toEqual({ ok: true });
     expect(readUsageFile(path)).toEqual({ status: "ok", data: FILE });
-    expect(mode(path)).toBe(0o600);
+    if (hasPosixModes()) expect(mode(path)).toBe(0o600);
     expect(existsSync(`${path}.tmp`)).toBe(false);
   });
 
   it("creates the parent directory, owner-only", () => {
     const path = join(dir, "nested", "deeper", "usage.json");
     expect(writeUsageFile(path, FILE).ok).toBe(true);
-    expect(mode(join(dir, "nested"))).toBe(0o700);
+    if (hasPosixModes()) expect(mode(join(dir, "nested"))).toBe(0o700);
   });
 
   it("tightens permissions even when a stale temp file with looser ones was in the way", () => {
@@ -51,7 +52,7 @@ describe("writeUsageFile / readUsageFile", () => {
     writeFileSync(`${path}.tmp`, "stale");
     chmodSync(`${path}.tmp`, 0o644);
     writeUsageFile(path, FILE);
-    expect(mode(path)).toBe(0o600);
+    if (hasPosixModes()) expect(mode(path)).toBe(0o600);
   });
 
   it("replaces an existing file whole", () => {
@@ -80,7 +81,7 @@ describe("writeUsageFile / readUsageFile", () => {
     fsFault.renameCode = "EBUSY";
     expect(writeUsageFile(path, FILE)).toEqual({ ok: true });
     expect(JSON.parse(readFileSync(path, "utf-8"))).toEqual(FILE);
-    expect(mode(path)).toBe(0o600);
+    if (hasPosixModes()) expect(mode(path)).toBe(0o600);
     expect(existsSync(`${path}.tmp`)).toBe(false);
   });
 

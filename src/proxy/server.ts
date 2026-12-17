@@ -2490,6 +2490,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   };
   process.on("SIGTERM", onStopSignal("SIGTERM"));
   process.on("SIGINT", onStopSignal("SIGINT"));
+  // Windows has no SIGTERM from another process: `process.kill(pid, "SIGTERM")` becomes a
+  // plain terminate there, so the drain above never runs and a stop loses what is in
+  // flight. SIGBREAK is the signal Node raises on Windows that a process can be sent, and
+  // `cc-router stop` sends it (daemon/launcher.ts).
+  process.on("SIGBREAK", onStopSignal("SIGBREAK"));
 
   if (supervised) {
     process.on("message", (m: unknown) => {

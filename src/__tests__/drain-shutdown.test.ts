@@ -8,7 +8,7 @@ import {
 } from "../proxy/drain.js";
 import { InFlightCounter } from "../proxy/in-flight.js";
 import { FakeUpstream, isCompleteStream, listen, readStream, sendMessage, startRouter, type RouterRun } from "./helpers/continuity-harness.js";
-import { waitFor } from "./helpers/router-process.js";
+import { waitFor, signalStop } from "./helpers/router-process.js";
 
 // Stopping the router (systemctl stop/restart, Ctrl+C) used to exit at once and
 // cut every stream in flight. Now it stops accepting, finishes what is in
@@ -104,7 +104,7 @@ describe("a real router on SIGTERM", { timeout: 90_000 }, () => {
   it("finishes the stream in flight, refuses new connections, then saves and exits", async () => {
     const r = await boot("standalone", { chunks: 10, gapMs: 150, limitMs: 20_000 });
     const res = await sendMessage(r.base, { stream: true, session: "s1" });
-    const streamed = readStream(res, () => { r.child.kill("SIGTERM"); });
+    const streamed = readStream(res, () => { signalStop(r.child); });
     // Once draining, the port is closed: a new connection is refused, which the
     // client retries, rather than accepted and then cut.
     await waitFor(async () => {
@@ -123,7 +123,7 @@ describe("a real router on SIGTERM", { timeout: 90_000 }, () => {
   it("ends a stream that outlasts the limit with a retryable overloaded_error", async () => {
     const r = await boot("standalone", { chunks: 40, gapMs: 150, limitMs: 400 });
     const res = await sendMessage(r.base, { stream: true, session: "s2" });
-    const streamed = readStream(res, () => { r.child.kill("SIGTERM"); });
+    const streamed = readStream(res, () => { signalStop(r.child); });
     const { text } = await streamed;
     expect(text).toContain("event: error");
     expect(text).toContain('"overloaded_error"');
@@ -136,7 +136,7 @@ describe("a real router on SIGTERM", { timeout: 90_000 }, () => {
     const r = await boot("supervised", { chunks: 10, gapMs: 150, limitMs: 20_000 });
     const workerPid = (await r.health()).worker.pid;
     const res = await sendMessage(r.base, { stream: true, session: "s3" });
-    const streamed = readStream(res, () => { r.child.kill("SIGTERM"); });
+    const streamed = readStream(res, () => { signalStop(r.child); });
     const { text, broken } = await streamed;
     expect(broken).toBe(false);
     expect(isCompleteStream(text, 10)).toBe(true);

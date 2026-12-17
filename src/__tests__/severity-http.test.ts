@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { computeSeverity, type SeverityAccountInput } from "../proxy/severity.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // `/cc-router/health` carries the verdict both status surfaces draw. It has to be
 // right on the wire, from a real router, not only in the pure module: the 429
@@ -104,7 +104,7 @@ async function withRouter(
       health: async () => (await fetch(`${base}/cc-router/health`, { signal: AbortSignal.timeout(3000) })).json() as Promise<Health>,
     });
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => upstream.close(() => r()));

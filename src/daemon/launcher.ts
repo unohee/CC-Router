@@ -87,7 +87,10 @@ export async function stopDaemon(port = PROXY_PORT): Promise<boolean> {
   const pid = getRunningPid();
   if (pid !== null) {
     try {
-      process.kill(pid, "SIGTERM");
+      // SIGTERM from another process is a plain terminate on Windows, so the router's
+      // drain never runs there; SIGBREAK is the signal it does raise, and both handlers
+      // are installed in server.ts and supervisor.ts.
+      process.kill(pid, isWindows() ? "SIGBREAK" : "SIGTERM");
     } catch {
       // Already dead
       removePid();
