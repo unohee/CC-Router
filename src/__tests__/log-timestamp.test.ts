@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { execFile } from "child_process";
-import { mkdtempSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import path from "path";
 import { promisify } from "util";
@@ -133,9 +133,26 @@ describe("the running router", () => {
     const home = mkdtempSync(path.join(tmpdir(), "cc-router-stamp-"));
     const accounts = path.join(home, "accounts.json");
     writeFileSync(accounts, "[]");
-    const tsx = path.resolve("node_modules/.bin/tsx");
+    // tsx's own entry point, run by this node: the `.bin` shim is a .cmd on Windows,
+    // and execFile refuses to spawn a batch file without a shell (EINVAL).
+    //
+    // Resolved the way Node resolves, walking up from here, NOT with path.resolve:
+    // that is cwd-relative, so a checkout without its own node_modules (a fresh
+    // worktree, a detached verification checkout) pointed at a path that does not
+    // exist, execFile got ENOENT, nothing printed, and the assertion below failed
+    // for a reason unrelated to what it measures.
+    const tsx = ((): string => {
+      let dir = process.cwd();
+      for (;;) {
+        const candidate = path.join(dir, "node_modules", "tsx", "dist", "cli.mjs");
+        if (existsSync(candidate)) return candidate;
+        const up = path.dirname(dir);
+        if (up === dir) throw new Error("tsx is not installed: no node_modules/tsx/dist/cli.mjs above the working directory");
+        dir = up;
+      }
+    })();
     // An empty account list makes the server print its error and exit at once.
-    const run = promisify(execFile)(tsx, ["src/cli/index.ts", "start", "--foreground", "--port", "0", "--accounts", accounts], {
+    const run = promisify(execFile)(process.execPath, [tsx, "src/cli/index.ts", "start", "--foreground", "--port", "0", "--accounts", accounts], {
       env: { ...process.env, HOME: home, FORCE_COLOR: "0", NO_COLOR: "1" },
       timeout: 30_000,
     });

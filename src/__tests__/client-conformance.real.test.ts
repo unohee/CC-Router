@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FakeOAuth, listen, startRouter, type RouterRun } from "./helpers/continuity-harness.js";
-import { waitFor } from "./helpers/router-process.js";
+import { waitFor, signalStop } from "./helpers/router-process.js";
 
 // The continuity guarantee assumes that every ending the router produces while
 // another seat has quota is one Claude Code itself retries. The never-cut suite
@@ -31,7 +31,13 @@ function findClaude(): string | null {
   }
 }
 
-const CLAUDE = process.env["CC_ROUTER_REAL_CLIENT"] === "1" ? findClaude() : null;
+// "Not requested" and "requested but unusable" are different outcomes, and the
+// suite must not answer them the same way. Only the first may skip: an operator
+// who sets CC_ROUTER_REAL_CLIENT=1 asked for a measurement, and a run that
+// measured nothing must not exit 0 -- that green is how this file's evidence
+// could be reported fresh without a single client request having been made.
+const REQUESTED = process.env["CC_ROUTER_REAL_CLIENT"] === "1";
+const CLAUDE = REQUESTED ? findClaude() : null;
 const ANSWER = "conformance-ok";
 const VERIFIED_PATH = join("src", "continuity", "verified-clients.json");
 const REPORT_PATH = join("docs", "continuity", "client-conformance.md");
@@ -183,6 +189,25 @@ let version = "";
 const SEATS = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `seat${i + 1}`, expiresAt: Date.now() + 8 * 3_600_000 }));
 const GUARD = { CC_ROUTER_STREAM_IDLE_MS: "800", CC_ROUTER_FIRST_BYTE_MS: "1500" };
 
+// Requested but no usable binary: one failing test, not fourteen skips. It sits
+// in the negative branch so it never coexists with the 14 real cases, keeping
+// the passing count exactly 14 when a real client did run.
+if (REQUESTED && !CLAUDE) {
+  describe("the real Claude Code client through the router", () => {
+    it("fails when CC_ROUTER_REAL_CLIENT=1 but no usable claude binary was found", () => {
+      const tried = process.env["CLAUDE_BIN"]
+        ? `CLAUDE_BIN=${process.env["CLAUDE_BIN"]} (not an existing file)`
+        : `CLAUDE_BIN unset, and \`sh -c "command -v claude"\` found nothing runnable`;
+      throw new Error(
+        `CC_ROUTER_REAL_CLIENT=1 asks for a real-client run, but no claude binary was found: ${tried}. ` +
+        `Nothing was measured, so this run cannot report the conformance evidence as current. ` +
+        `Point CLAUDE_BIN at the real binary (e.g. CLAUDE_BIN="$HOME/.local/bin/claude") or unset ` +
+        `CC_ROUTER_REAL_CLIENT to skip this suite deliberately.`,
+      );
+    });
+  });
+}
+
 describe.skipIf(!CLAUDE)("the real Claude Code client through the router", { timeout: 300_000 }, () => {
   const cleanup: (() => Promise<void>)[] = [];
   afterAll(async () => {
@@ -304,7 +329,7 @@ describe.skipIf(!CLAUDE)("the real Claude Code client through the router", { tim
     cleanup.push(async () => { await second?.stop(); });
     up.onStream = n => {
       if (n !== 1) return;
-      first.child.kill("SIGTERM");
+      signalStop(first.child);
       void first.exited().then(async () => {
         second = await startRouter({ mode: "standalone", upstreamPort: port, seats: SEATS(2), env, port: routerPort });
       });
