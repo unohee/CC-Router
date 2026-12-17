@@ -26,7 +26,7 @@
   function figures(s: Station): string {
     const seven = s.sevenDay.kind === "reading" ? `7d ${s.sevenDay.pct}%` : "7d no reading";
     const five = s.fiveHour.kind === "reading" ? `5h ${s.fiveHour.pct}%` : "5h no reading";
-    return `${seven} · ${five}`;
+    return `${seven} · ${five} · ${load(s)}`;
   }
 
   function load(s: Station): string {
@@ -101,7 +101,7 @@
               <StationGlyph station={s} cx={s.x} cy={s.y} />
               <text class="pm-label pm-strong" x={s.x + RING_R + 12} y={s.y - 8}>{s.id}</text>
               <text class="pm-label" x={s.x + RING_R + 12} y={s.y + 8}>{figures(s)}</text>
-              <text class="pm-label pm-muted" x={s.x + RING_R + 12} y={s.y + 24} data-tone={s.tone}>{s.state} · {load(s)}</text>
+              <text class="pm-label pm-muted" x={s.x + RING_R + 12} y={s.y + 24} data-tone={s.tone}>{s.state}</text>
             </a>
           {/each}
 

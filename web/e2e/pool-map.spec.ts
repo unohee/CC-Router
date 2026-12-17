@@ -74,3 +74,36 @@ for (const state of ["healthy", "problem", "no-reading"] as const) {
     });
   }
 }
+
+for (const state of ["healthy", "problem", "no-reading"] as const) {
+  test(`${state}: every label stays inside the map`, async ({ page }, info) => {
+    test.skip(info.project.name === "phone", "the phone row has no in-map labels");
+    await openState(page, state);
+    const spill = await page.evaluate(() => {
+      const svg = document.querySelector<SVGSVGElement>("#poolmap svg[role='group']");
+      if (!svg) return ["no map"];
+      const width = svg.viewBox.baseVal.width;
+      return [...svg.querySelectorAll<SVGTextElement>("text")]
+        .filter(t => { const b = t.getBBox(); return b.x + b.width > width; })
+        .map(t => t.textContent ?? "");
+    });
+    expect(spill).toEqual([]);
+  });
+}
+
+test("the longest state, extra usage held, stays inside the map", async ({ page }, info) => {
+  test.skip(info.project.name === "phone", "the phone row has no in-map labels");
+  await page.route("**/cc-router/health", async route => {
+    const res = await route.fetch();
+    const doc = await res.json();
+    await route.fulfill({ response: res, json: { ...doc, allowOverageCredits: false } });
+  });
+  await openState(page, "problem");
+  await expect(page.locator("#poolmap")).toContainText("plan quota spent — extra usage held");
+  const spill = await page.evaluate(() => {
+    const svg = document.querySelector<SVGSVGElement>("#poolmap svg[role='group']")!;
+    const width = svg.viewBox.baseVal.width;
+    return [...svg.querySelectorAll<SVGTextElement>("text")].filter(t => t.getBBox().x + t.getBBox().width > width).map(t => t.textContent);
+  });
+  expect(spill).toEqual([]);
+});
