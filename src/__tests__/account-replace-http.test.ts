@@ -71,7 +71,7 @@ it("replaces tokens in place, keeps the seat's caps, and records its endpoint", 
     const after = JSON.parse(readFileSync(join(dir, "accounts.json"), "utf-8")) as Array<{ id: string; accessToken: string }>;
     expect(after.find(a => a.id === "alpha")?.accessToken).toBe("new-access-alpha");
   } finally {
-    await requestStop(child, base);
+    await requestStop(child, base, "s3cret");
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
   }

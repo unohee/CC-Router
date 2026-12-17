@@ -133,7 +133,8 @@ describe("the running router", () => {
     const home = mkdtempSync(path.join(tmpdir(), "cc-router-stamp-"));
     const accounts = path.join(home, "accounts.json");
     writeFileSync(accounts, "[]");
-    const tsx = path.resolve("node_modules/.bin/tsx");
+    // npm installs a .cmd shim on Windows and no extension-less file.
+    const tsx = path.resolve("node_modules/.bin/tsx" + (process.platform === "win32" ? ".cmd" : ""));
     // An empty account list makes the server print its error and exit at once.
     const run = promisify(execFile)(tsx, ["src/cli/index.ts", "start", "--foreground", "--port", "0", "--accounts", accounts], {
       env: { ...process.env, HOME: home, FORCE_COLOR: "0", NO_COLOR: "1" },
