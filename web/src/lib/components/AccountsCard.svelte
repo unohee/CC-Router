@@ -8,7 +8,7 @@
   import QuotaMeter from "./QuotaMeter.svelte";
   import StateMark from "./StateMark.svelte";
 
-  let { view }: { view: AccountsView } = $props();
+  let { view, focus = null }: { view: AccountsView; focus?: string | null } = $props();
   let width = $state(0);
   const wide = $derived(width >= 980);
 </script>
@@ -20,7 +20,7 @@
     <span id="accsum" class="text-[12px] text-muted-foreground">{view.summary}</span>
   </Card.Header>
   <Card.Content class="px-4">
-    <div bind:clientWidth={width} data-layout={wide ? "table" : "cards"} id="accounts">
+    <div bind:clientWidth={width} data-layout={wide ? "table" : "cards"} id="accounts" data-dim-rows={focus !== null ? "true" : undefined}>
       {#if wide}
         <Table.Root>
           <Table.Header>
@@ -36,7 +36,7 @@
           </Table.Header>
           <Table.Body>
             {#each view.rows as row (row.key)}
-              <Table.Row data-account={row.id} class="align-top hover:bg-transparent">
+              <Table.Row id={row.kind === "seat" ? `acc-${row.id}` : undefined} data-account={row.id} data-focused={focus === row.id ? "true" : undefined} class="align-top transition-opacity hover:bg-transparent">
                 <Table.Cell class="whitespace-normal">
                   <span class="block font-semibold">{row.id}</span>
                   <span class="block text-[12px] text-muted-foreground">{row.provider}</span>
@@ -63,7 +63,7 @@
       {:else}
         <ul class="m-0 flex list-none flex-col divide-y divide-border p-0">
           {#each view.rows as row (row.key)}
-            <li class="py-3 first:pt-0 last:pb-0" data-account={row.id}>
+            <li id={row.kind === "seat" ? `acc-${row.id}` : undefined} class="py-3 transition-opacity first:pt-0 last:pb-0" data-account={row.id} data-focused={focus === row.id ? "true" : undefined}>
               <div class="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
                 <h3 class="m-0 text-[14px] font-semibold">
                   {row.id} <span class="font-normal text-[12px] text-muted-foreground">{row.provider}</span>

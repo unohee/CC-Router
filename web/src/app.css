@@ -169,6 +169,44 @@
   background-image: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
 }
 
+/* Pool map: the router and its seats as a synoptic chart. */
+.pm-flow { fill: none; stroke: var(--primary); stroke-opacity: 0.55; stroke-linecap: round; }
+.pm-flow[data-hairline="true"] { stroke: var(--track-outline); stroke-opacity: 1; }
+.pm-flow[data-unknown="true"], .pm-flow[data-fallback="true"] { stroke-dasharray: 3 4; }
+.pm-pulse { fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 14 600; stroke-dashoffset: 0; opacity: 0; animation: pm-pulse 600ms ease-out 1; }
+@keyframes pm-pulse { 0% { stroke-dashoffset: 0; opacity: 0.9; } 100% { stroke-dashoffset: -320; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pm-pulse { display: none; animation: none; } }
+.pm-router-node { fill: var(--primary); }
+.pm-router-core { fill: var(--card); }
+.pm-label { fill: var(--foreground); font-size: 13px; }
+.pm-strong { font-weight: 600; }
+.pm-muted { fill: var(--muted-foreground); font-size: 12px; }
+.pm-muted[data-tone="problem"] { fill: var(--state-problem); }
+.pm-muted[data-tone="watch"] { fill: var(--state-watch-ink); }
+.pm-hit { fill: transparent; }
+.pm-node { outline: none; transition: opacity 150ms; }
+.pm-node[data-dim="true"] { opacity: 0.55; }
+.pm-node:focus-visible .pm-hit { stroke: var(--ring); stroke-width: 2; }
+.pm-disc { fill: var(--track); }
+.pm-disc-rim { fill: none; stroke: var(--track-outline); stroke-width: 1.5; }
+.pm-disc-none { fill: url(#pm-hatch); stroke: var(--track-outline); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.pm-hatch-line { stroke: var(--hatch); stroke-width: 1.5; }
+.pm-wedge { fill: var(--primary); }
+.pm-arc-track { fill: none; stroke: var(--track); stroke-width: 3.5; }
+.pm-arc { fill: none; stroke: var(--primary); stroke-width: 3.5; stroke-linecap: round; }
+.pm-arc-none { fill: none; stroke: var(--hatch); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.pm-wedge[data-tone="watch"] { fill: var(--state-watch); }
+.pm-wedge[data-tone="problem"] { fill: var(--state-problem); }
+.pm-arc[data-tone="watch"] { stroke: var(--state-watch); }
+.pm-arc[data-tone="problem"] { stroke: var(--state-problem); }
+.pm-ring { fill: none; stroke-width: 2; }
+.pm-ring[data-ring="problem"] { stroke: var(--state-problem); }
+.pm-ring[data-ring="watch"] { stroke: var(--state-watch); stroke-dasharray: 5 3; }
+.pm-barb { stroke: var(--foreground); stroke-width: 1.5; stroke-linecap: round; }
+.pm-fallback-node { fill: var(--card); stroke: var(--track-outline); stroke-width: 1.5; }
+[data-dim-rows="true"] [data-account]:not([data-focused="true"]) { opacity: 0.55; }
+.pm-defs { position: absolute; }
+
 @media (forced-colors: active) {
   .strip[data-level="problem"] {
     border: 2px solid CanvasText;
@@ -195,5 +233,14 @@
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;
+  }
+  .pm-flow, .pm-arc, .pm-arc-track, .pm-disc-rim, .pm-disc-none, .pm-arc-none, .pm-ring, .pm-barb, .pm-fallback-node, .pm-hatch-line, .pm-pulse {
+    stroke: CanvasText;
+  }
+  .pm-router-node, .pm-wedge, .pm-label, .pm-muted {
+    fill: CanvasText;
+  }
+  .pm-disc, .pm-router-core, .pm-fallback-node {
+    fill: Canvas;
   }
 }

@@ -2,6 +2,7 @@
   import AccountsCard from "$lib/components/AccountsCard.svelte";
   import Diagnostics from "$lib/components/Diagnostics.svelte";
   import LastHourCard from "$lib/components/LastHourCard.svelte";
+  import PoolMap from "$lib/components/PoolMap.svelte";
   import OutageBanner from "$lib/components/OutageBanner.svelte";
   import RecentActivity from "$lib/components/RecentActivity.svelte";
   import StatusStrip from "$lib/components/StatusStrip.svelte";
@@ -11,6 +12,7 @@
   import { viewerZone } from "$lib/model/dates";
   import { diagnosticsView } from "$lib/model/diagnostics";
   import { perfCardView } from "$lib/model/lasthour";
+  import { poolMapView } from "$lib/model/poolmap";
   import { validPerf, validSeverity } from "$lib/model/health";
   import { headerMeta, outageAge, outageReason, sinceLine, updatedText } from "$lib/model/page";
   import { stripView } from "$lib/model/verdict";
@@ -28,6 +30,8 @@
   const perf = $derived(health.data ? validPerf(health.data.performance) : null);
   const accounts = $derived(health.data ? accountsView(health.data, sev, perf, health.now) : null);
   const diagnostics = $derived(health.data ? diagnosticsView(health.data, health.now) : null);
+  const poolMap = $derived(accounts ? poolMapView(accounts, perf) : null);
+  let focus = $state<string | null>(null);
   const tz = viewerZone() || undefined;
 </script>
 
@@ -42,7 +46,14 @@
 
     <main id="main" class="flex flex-col gap-4" aria-busy={!health.data && !health.failure} data-stale={health.failure && health.data ? "true" : undefined}>
       {#if accounts && health.data}
-        <AccountsCard view={accounts} />
+        <div class="grid items-start gap-4 lg:grid-cols-12">
+          {#if poolMap && poolMap.stations.length}
+            <div class="min-w-0 lg:col-span-7 lg:sticky lg:top-4"><PoolMap view={poolMap} bind:focus /></div>
+            <div class="min-w-0 lg:col-span-5"><AccountsCard view={accounts} {focus} /></div>
+          {:else}
+            <div class="min-w-0 lg:col-span-12"><AccountsCard view={accounts} {focus} /></div>
+          {/if}
+        </div>
         <p id="since" class="m-0 max-w-[70ch] text-[12px] text-muted-foreground">{sinceLine(health.data)}</p>
       {/if}
       <TokenUsage {history} {activity} now={health.localNow} />
