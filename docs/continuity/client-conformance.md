@@ -6,7 +6,7 @@ Each case runs the installed `claude -p` headless, with an isolated config direc
 local fake upstream that injects one fault, and passes only when the client exits 0 with the expected answer.
 No real account or live router is involved.
 
-## Last run: Claude Code 2.1.327
+## Last run: Claude Code 2.1.351
 
 | Case | What the client met | Client's retry | Result |
 |---|---|---|---|
@@ -27,8 +27,12 @@ No real account or live router is involved.
 ## Verified versions
 
 - 2.1.327 (13 cases, first verified 2026-11-18)
+- 2.1.351 (13 cases, first verified 2026-12-17)
 
-A version not listed here has not been through this suite. Health reports the client versions the router serves.
+A version not listed here has not been through this suite. Health reports the client versions the
+router serves, and `node scripts/check-client-conformance.mjs` reads that answer and exits nonzero when
+a version **newer** than the newest one listed here has sent traffic — the only case a verification run
+can still clear. It runs in `scripts/smoke-remote.sh` after every deploy.
 
 ## Notes from building this suite (Claude Code 2.1.327, 2026-11-19)
 
