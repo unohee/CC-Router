@@ -105,3 +105,16 @@ export async function waitFor(check: () => boolean | Promise<boolean>, what: str
     await new Promise(r => setTimeout(r, 20));
   }
 }
+
+/**
+ * Ask a router child process to stop, on the signal this platform delivers.
+ *
+ * On Windows `SIGTERM` to another process is a plain terminate: the router's
+ * drain handler never runs, so a test that expects a stream to finish (or a
+ * `router.json` to be removed) sees a process that vanished instead. SIGBREAK
+ * is the signal Node raises on Windows that a process can be sent, and
+ * `stopDaemon` sends it there for the same reason.
+ */
+export function signalStop(child: ChildProcess): void {
+  child.kill(process.platform === "win32" ? "SIGBREAK" : "SIGTERM");
+}

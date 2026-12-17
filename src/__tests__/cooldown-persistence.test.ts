@@ -7,7 +7,8 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { MAX_READING_AGE_MS, restoreAccountState, snapshotAccountState, type AccountStateFile } from "../config/account-state.js";
 import { DEFAULT_RATE_LIMITS, type Account } from "../proxy/types.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 // Cooldowns and the last rate-limit reading survive a restart (atomic, 0600,
 // beside accounts.json) unless they have expired, so a restarted router routes
@@ -124,7 +125,7 @@ async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child, logs: () => logs,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) signalStop(child);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },
@@ -186,7 +187,7 @@ describe("cooldowns across a restart, through a real router", () => {
 
       const path = join(dir, "account-state.json");
       expect(existsSync(path)).toBe(true);
-      expect(statSync(path).mode & 0o777).toBe(0o600);
+      if (hasPosixModes()) expect(modeOf(path)).toBe(0o600);
       expect(existsSync(`${path}.tmp`)).toBe(false);
       const saved = JSON.parse(readFileSync(path, "utf-8")) as AccountStateFile;
       expect(saved.accounts["alpha"].coolingUntil).toBeGreaterThan(Date.now() + 3_600_000);
