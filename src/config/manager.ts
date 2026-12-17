@@ -462,6 +462,7 @@ export function getThrottleConfig(): ThrottleConfig {
     startUtil: rampValid ? startUtil : DEFAULT_THROTTLE.startUtil,
     hardUtil: rampValid ? hardUtil : DEFAULT_THROTTLE.hardUtil,
     maxWaitMs: Math.max(0, num(raw.maxWaitMs, DEFAULT_THROTTLE.maxWaitMs)),
+    slotWaitMs: Math.max(0, num(raw.slotWaitMs, DEFAULT_THROTTLE.slotWaitMs)),
     pollMaxDelayMs: Math.max(0, num(raw.pollMaxDelayMs, DEFAULT_THROTTLE.pollMaxDelayMs)),
     minIntervalMs: Math.max(0, num(raw.minIntervalMs, DEFAULT_THROTTLE.minIntervalMs)),
     logSaturation: raw.logSaturation === false ? false : DEFAULT_THROTTLE.logSaturation,

@@ -2359,11 +2359,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     );
     const util = governedThrottleUtil(accountUtil(account), ahead, governor.applied, governor.config);
     const admitted = await throttleGate.admit(account.id, util, { short: isShortRequest(req.body) });
-    if (admitted.waitedMs > 0 || admitted.bypassed) {
+    if (admitted.waitedMs > 0 || admitted.bypassed || admitted.skipped) {
       logThrottleWait({ accountId: account.id, util, ...admitted });
-      usageHistory.recordIncident(admitted.bypassed
-        ? { ts: Date.now(), throttleBypass: 1 }
-        : { ts: Date.now(), throttleWaits: 1, throttleWaitMs: admitted.waitedMs });
+      // A skip is not a delay: the request went out at once. Counting it as a
+      // wait would inflate the wait figure the dashboard reads.
+      if (!admitted.skipped) {
+        usageHistory.recordIncident(admitted.bypassed
+          ? { ts: Date.now(), throttleBypass: 1 }
+          : { ts: Date.now(), throttleWaits: 1, throttleWaitMs: admitted.waitedMs });
+      }
     }
     throttleGate.acquire(account.id);
     if (req._ccFailover) req._ccFailover.throttleHeld = account.id;

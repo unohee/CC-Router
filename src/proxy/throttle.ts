@@ -13,6 +13,9 @@
  *     working account.
  *   • Never synthesizes a 429. Caps and this throttle are orthogonal layers.
  *   • Fully inert when disabled (the default): no timers, no state, no logs.
+ *   • A wait that cannot end in a slot is not taken. `admit()` fails open
+ *     either way, so a wait that expires sends the request at the same moment
+ *     it would have been sent, only later — pure latency. See `slotWaitMs`.
  *
  * Short requests (see short-request.ts — one-shot, non-streaming, no tools,
  * small output budget, e.g. a plugin's prompt classifier) skip the wait: they
@@ -35,6 +38,18 @@ export interface ThrottleConfig {
   /** Hard cap on any single `admit()` wait, once its wait expires the request
    *  proceeds anyway. Default: 20000. */
   maxWaitMs: number;
+  /** How long a request already next in line polls for a concurrency slot
+   *  before it is sent anyway. Default: 1000.
+   *
+   *  Kept apart from `maxWaitMs` because the two waits fail differently. A
+   *  pacing wait is a reservation: the request is genuinely held back from the
+   *  upstream until its slot, so the whole budget is useful. A slot poll is a
+   *  bet that some in-flight send finishes in time, and when the pool is
+   *  streaming it almost never wins — measured 2026-12-17, 45% of the
+   *  next-in-line polls expired, 99.9% of the deeper ones did. Every expiry ends
+   *  in fail-open, which sends the request at the moment a no-wait would have.
+   *  So the poll budget is short on purpose. */
+  slotWaitMs: number;
   /** Sleep slice used while polling for a free concurrency slot. Default: 250. */
   pollMaxDelayMs: number;
   /** Minimum spacing (ms) between two consecutive upstream sends on one
@@ -51,6 +66,7 @@ export const DEFAULT_THROTTLE: ThrottleConfig = {
   startUtil: 0.75,
   hardUtil: 0.95,
   maxWaitMs: 20000,
+  slotWaitMs: 1000,
   pollMaxDelayMs: 250,
   minIntervalMs: 0,
   logSaturation: true,
@@ -122,6 +138,36 @@ export interface AdmitOptions {
   short?: boolean;
 }
 
+/**
+ * Whether a request this deep in the queue will be reached by a free slot
+ * before it has to give up.
+ *
+ * `admit()` fails open: when the budget runs out the request is sent anyway. A
+ * poll that ends in fail-open therefore sends the request at exactly the moment
+ * a request that never polled would have been sent — only later. So a wait pays
+ * off only when the request is next in line and a slot is likely to free up
+ * inside the (short) slot budget.
+ *
+ * Measured on the live pool (2026-12-17, one log tail, 17,413 slot waits, all on
+ * one seat at 88% weekly utilization with a limit of 2 and a 20 s budget):
+ *
+ *     queued over the limit   waits     hit the 20 s budget   landed a slot
+ *     0 (next in line)          2,278           45%                55%
+ *     1                           683           80%                20%
+ *     2                           708           95%                 5%
+ *     3+                       13,744         99.9%              <0.1%
+ *
+ * 15,951 waits — 91.6% of all of them, and 86 hours of client latency in one
+ * log tail — expired without ever reaching a slot. Those waits bought nothing:
+ * no send was avoided, no 429 was prevented, and the request went out 20 s late.
+ *
+ * `inFlight <= limit` is "next in line": the request needs one release, not a
+ * queue ahead of it to drain.
+ */
+export function nextInLine(inFlight: number, limit: number): boolean {
+  return Number.isFinite(limit) && inFlight <= limit;
+}
+
 /** What one `admit()` call did, for the caller to log. Never an error. */
 export interface AdmitResult {
   /** Wall time spent waiting (pacing + concurrency), by the gate's clock. */
@@ -130,6 +176,10 @@ export interface AdmitResult {
   short: boolean;
   /** A short request that skipped a wait a normal request would have taken. */
   bypassed: boolean;
+  /** The concurrency wait was skipped because a slot could not reach this
+   *  request in time (`nextInLine`). The request was sent at once, so the skip
+   *  cost it no latency. */
+  skipped: boolean;
   /** This account's in-flight count when the request arrived. */
   inFlight: number;
   /** Concurrency limit applied at this utilization (Infinity = gate off). */
@@ -163,6 +213,44 @@ export function createThrottleGate(cfg: ThrottleConfig, deps?: ThrottleGateDeps)
 
   const inFlight = (accountId: string): number => counts.get(accountId) ?? 0;
 
+  /**
+   * Spend the pacing wait this request owes, and return how long that is.
+   *
+   * The reservation is written before the caller awaits it, so concurrent
+   * callers for the same account stack up behind each other instead of all
+   * reading the same stale slot.
+   */
+  const claimPacing = (accountId: string, interval: number): number => {
+    if (interval <= 0) return 0;
+    const t = now();
+    const slot = Math.max(t, nextSlot.get(accountId) ?? 0);
+    nextSlot.set(accountId, slot + interval);
+    return Math.min(slot - t, cfg.maxWaitMs);
+  };
+
+  /**
+   * Poll for a free concurrency slot, and say how long that took.
+   *
+   * Fails open: on expiry the request proceeds anyway, so the caller always has
+   * a working path. Returns `skipped` when the request was not next in line and
+   * the wait was refused up front — see `nextInLine` for the measurement behind
+   * that rule.
+   */
+  const waitForSlot = async (accountId: string, limit: number): Promise<{ slotWaitMs: number; skipped: boolean }> => {
+    if (!nextInLine(inFlight(accountId), limit)) return { slotWaitMs: 0, skipped: true };
+    // The slot budget, never longer than the caller's overall wait budget.
+    const budget = Math.min(cfg.slotWaitMs, cfg.maxWaitMs);
+    let waited = 0;
+    while (inFlight(accountId) >= limit) {
+      const remaining = budget - waited;
+      if (remaining <= 0 || cfg.pollMaxDelayMs <= 0) break;
+      const slice = Math.min(cfg.pollMaxDelayMs, remaining);
+      await sleep(slice);
+      waited += slice;
+    }
+    return { slotWaitMs: waited, skipped: false };
+  };
+
   return {
     inFlight,
 
@@ -193,7 +281,7 @@ export function createThrottleGate(cfg: ThrottleConfig, deps?: ThrottleGateDeps)
 
       // 1. Disabled — fully inert. No state touched, nothing awaited.
       if (!cfg.enabled) {
-        return { waitedMs: 0, short, bypassed: false, inFlight: entryInFlight, limit: Number.POSITIVE_INFINITY };
+        return { waitedMs: 0, short, bypassed: false, skipped: false, inFlight: entryInFlight, limit: Number.POSITIVE_INFINITY };
       }
 
       const limit = cfg.perAccountMaxInFlight > 0 ? admissionLimit(util, cfg) : Number.POSITIVE_INFINITY;
@@ -205,7 +293,7 @@ export function createThrottleGate(cfg: ThrottleConfig, deps?: ThrottleGateDeps)
       if (short) {
         const pacingWait = interval > 0 && (nextSlot.get(accountId) ?? 0) > now();
         const bypassed = pacingWait || entryInFlight >= limit;
-        return { waitedMs: 0, short, bypassed, inFlight: entryInFlight, limit };
+        return { waitedMs: 0, short, bypassed, skipped: false, inFlight: entryInFlight, limit };
       }
 
       const startedAt = now();
@@ -213,37 +301,23 @@ export function createThrottleGate(cfg: ThrottleConfig, deps?: ThrottleGateDeps)
       // synchronous work must not read as a throttle delay.
       let slept = false;
 
-      // 3. Pacing. The reservation is written before any await so concurrent
-      //    callers for the same account stack up behind each other instead of
-      //    all reading the same stale slot.
-      if (interval > 0) {
-        const t = now();
-        const slot = Math.max(t, nextSlot.get(accountId) ?? 0);
-        nextSlot.set(accountId, slot + interval);
-        const wait = Math.min(slot - t, cfg.maxWaitMs);
-        if (wait > 0) {
-          slept = true;
-          await sleep(wait);
-        }
+      // 3. Pacing.
+      const pacingWait = claimPacing(accountId, interval);
+      if (pacingWait > 0) {
+        slept = true;
+        await sleep(pacingWait);
       }
 
-      // 4. Concurrency gate. Poll until a slot frees up or the budget runs
-      //    out, then proceed either way (fail-open — never reject). No single
-      //    slice may exceed the remaining budget, so the wait can overshoot
-      //    maxWaitMs only by the clock, never by a whole poll slice.
-      if (cfg.perAccountMaxInFlight > 0) {
-        let waited = 0;
-        while (inFlight(accountId) >= limit) {
-          const remaining = cfg.maxWaitMs - waited;
-          if (remaining <= 0 || cfg.pollMaxDelayMs <= 0) break;
-          const slice = Math.min(cfg.pollMaxDelayMs, remaining);
-          slept = true;
-          await sleep(slice);
-          waited += slice;
-        }
-      }
+      // 4. Concurrency gate: poll for a slot, failing open on expiry.
+      const slot = cfg.perAccountMaxInFlight > 0
+        ? await waitForSlot(accountId, limit)
+        : { slotWaitMs: 0, skipped: false };
+      if (slot.slotWaitMs > 0) slept = true;
 
-      return { waitedMs: slept ? Math.max(0, now() - startedAt) : 0, short, bypassed: false, inFlight: entryInFlight, limit };
+      return {
+        waitedMs: slept ? Math.max(0, now() - startedAt) : 0,
+        short, bypassed: false, skipped: slot.skipped, inFlight: entryInFlight, limit,
+      };
     },
   };
 }

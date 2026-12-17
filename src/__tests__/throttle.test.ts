@@ -320,7 +320,7 @@ describe("createThrottleGate — maxWaitMs cap and fail-open", () => {
     expect(gate.inFlight("a")).toBe(0);
   });
 
-  it("admits anyway once maxWaitMs passes without a free slot", async () => {
+  it("gives up after slotWaitMs, not maxWaitMs, when no slot frees up", async () => {
     const clock = makeClock();
     const gate = createThrottleGate(
       { ...GATE_ON, perAccountMaxInFlight: 1, minIntervalMs: 0 },
@@ -334,14 +334,16 @@ describe("createThrottleGate — maxWaitMs cap and fail-open", () => {
 
     const waited = clock.time() - before;
     expect(result.waitedMs).toBe(waited);           // the reported wait is the clock's
-    expect(result).toMatchObject({ short: false, bypassed: false, inFlight: 1, limit: 1 });
-    expect(waited).toBeGreaterThanOrEqual(19_750);
-    expect(waited).toBeLessThanOrEqual(20_250);
-    expect(clock.sleeps.every(ms => ms <= 20_000)).toBe(true);
+    expect(result).toMatchObject({ short: false, bypassed: false, skipped: false, inFlight: 1, limit: 1 });
+    // A slot poll is a bet that an in-flight send ends in time; it is given the
+    // short budget, not the pacing one (see ThrottleConfig.slotWaitMs).
+    expect(waited).toBeGreaterThanOrEqual(975);
+    expect(waited).toBeLessThanOrEqual(1_250);
+    expect(clock.sleeps.every(ms => ms <= GATE_ON.slotWaitMs)).toBe(true);
     expect(gate.inFlight("a")).toBeGreaterThanOrEqual(1);
   });
 
-  it("never sleeps past the maxWaitMs budget in total while polling for a slot", async () => {
+  it("never sleeps past the slotWaitMs budget in total while polling for a slot", async () => {
     const clock = makeClock();
     const gate = createThrottleGate(
       { ...GATE_ON, perAccountMaxInFlight: 1, minIntervalMs: 0 },
@@ -354,9 +356,45 @@ describe("createThrottleGate — maxWaitMs cap and fail-open", () => {
     await expect(gate.admit("a", 0.5)).resolves.toMatchObject({ short: false });
 
     const totalSlept = clock.sleeps.reduce((sum, ms) => sum + ms, 0);
-    expect(totalSlept).toBeLessThanOrEqual(GATE_ON.maxWaitMs);
-    expect(totalSlept).toBeGreaterThanOrEqual(19_750);    // the budget is actually spent
+    expect(totalSlept).toBeLessThanOrEqual(GATE_ON.slotWaitMs);
+    expect(totalSlept).toBeGreaterThanOrEqual(975);       // the budget is actually spent
     expect(clock.time() - before).toBe(totalSlept);       // no waiting that skipped the fake clock
+  });
+
+  it("sends at once instead of polling when a slot cannot reach the request", async () => {
+    const clock = makeClock();
+    const gate = createThrottleGate(
+      { ...GATE_ON, perAccountMaxInFlight: 1, minIntervalMs: 0 },
+      clock.deps,
+    );
+
+    // Two requests are ahead of this one: the first slot to free goes to the
+    // one already in front, so a poll could only expire (throttle.ts nextInLine).
+    gate.acquire("a");
+    gate.acquire("a");
+    const before = clock.time();
+
+    const result = await gate.admit("a", 0.5);
+
+    expect(clock.sleeps).toEqual([]);
+    expect(clock.time()).toBe(before);
+    expect(result).toMatchObject({ waitedMs: 0, skipped: true, bypassed: false, inFlight: 2, limit: 1 });
+  });
+
+  it("polls when the request is next in line", async () => {
+    const clock = makeClock();
+    const gate = createThrottleGate(
+      { ...GATE_ON, perAccountMaxInFlight: 1, minIntervalMs: 0 },
+      clock.deps,
+    );
+
+    gate.acquire("a");                    // one over the limit: this request is next
+    const pending = gate.admit("a", 0.5);
+    await Promise.resolve();
+    gate.release("a");
+
+    await expect(pending).resolves.toMatchObject({ skipped: false, inFlight: 1 });
+    expect(clock.sleeps).toEqual([250]);
   });
 });
 
@@ -372,7 +410,7 @@ describe("createThrottleGate — short requests", () => {
     const result = await gate.admit("a", 0.5, { short: true });
 
     expect(clock.sleeps).toEqual([]);
-    expect(result).toEqual({ waitedMs: 0, short: true, bypassed: true, inFlight: 1, limit: 1 });
+    expect(result).toEqual({ waitedMs: 0, short: true, bypassed: true, skipped: false, inFlight: 1, limit: 1 });
   });
 
   it("still counts an admitted short request as in flight", async () => {

@@ -321,7 +321,9 @@ describe("throttle incidents through a real router", () => {
       expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,
     }]));
     writeFileSync(join(dir, "config.json"), JSON.stringify({
-      throttle: { enabled: true, perAccountMaxInFlight: 1, minIntervalMs: 0, maxWaitMs: 1500 },
+      // slotWaitMs is set explicitly so the ordinary request below has a slot
+      // budget long enough to observe; the shipped default is 1 s.
+      throttle: { enabled: true, perAccountMaxInFlight: 1, minIntervalMs: 0, maxWaitMs: 1500, slotWaitMs: 1500 },
     }));
     const r = await startRouter({ dir, queue: [], upstream, upstreamPort });
     const controller = new AbortController();
