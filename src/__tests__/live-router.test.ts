@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as fs from "fs";
 import { spawnSync } from "child_process";
+import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 const MOCK_DIR = vi.hoisted(() => {
-  const tmp = process.env["TMPDIR"] ?? "/tmp";
+  const tmp = process.env["TMPDIR"] ?? process.env["TEMP"] ?? "/tmp";
   return `${tmp}/cc-router-live-${Date.now()}-${Math.floor(Math.random() * 10_000)}`;
 });
 
@@ -220,7 +221,7 @@ describe("setAsideUnloadedAnthropicAccounts", () => {
     expect(kept).toHaveLength(1);
     // The refresh token is the part that cannot be re-derived; it must survive.
     expect(kept[0]).toMatchObject({ id: "kyte", refreshToken: "d" });
-    expect(fs.statSync(result!.file).mode & 0o777).toBe(0o600);
+    if (hasPosixModes()) expect(modeOf(result!.file)).toBe(0o600);
   });
 
   it("treats a record with no provider field as Anthropic", () => {

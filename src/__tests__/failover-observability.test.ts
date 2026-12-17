@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { FAILOVER_OUTCOMES, FAILOVER_REASONS, FailoverCounters, reasonOfStatus } from "../proxy/failover.js";
 import { countRecent429s } from "../proxy/severity.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // Failover is visible: health counts requests that entered it by how they
 // ended and by what refused them, the dashboard draws that, a refusal the
@@ -151,7 +151,7 @@ describe("failover in health, through a real router", () => {
       expect(h.failover.byReason["503"]).toBeGreaterThanOrEqual(1);
       expect(h.failover.lastAt).toBeGreaterThan(0);
     } finally {
-      child.kill("SIGTERM");
+      signalStop(child);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 3000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
       await new Promise<void>(r => upstream.close(() => r()));

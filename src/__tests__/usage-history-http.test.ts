@@ -5,7 +5,8 @@ import { mkdtempSync, writeFileSync, readFileSync, rmSync, existsSync, statSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
+import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 // What matters here is the far side of the proxy: tokens a fake upstream reports
 // must show up in the history the router serves, exactly once per request, keep
@@ -113,7 +114,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base, child, logs: () => logs,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) await requestStop(child, base, SECRET);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },
@@ -207,7 +208,7 @@ describe("usage history through a real router", () => {
       await r.stop();
 
       expect(existsSync(f.usagePath)).toBe(true);
-      expect(statSync(f.usagePath).mode & 0o777).toBe(0o600);
+      if (hasPosixModes()) expect(modeOf(f.usagePath)).toBe(0o600);
       expect(existsSync(`${f.usagePath}.tmp`)).toBe(false);
 
       r = await startRouter(f);

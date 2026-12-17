@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { EventEmitter } from "node:events";
 import { parseBuildInfo, readBuildInfo, UNKNOWN_BUILD } from "../proxy/build-info.js";
 import { InFlightCounter, countsAsInFlight } from "../proxy/in-flight.js";
-import { ROUTER_BOOT_MS, routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
+import { ROUTER_BOOT_MS, routerPort, waitFor, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // A deploy waits until health reports the sha it shipped, and before a cold
 // restart for no request in flight. Both have to be right on the wire.
@@ -143,7 +143,7 @@ it("health reports the build and the requests still being answered", { timeout: 
     expect((await health()).inFlight).toEqual({ requests: 0, served: 1 });
   } finally {
     held.forEach(f => f());
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => upstream.close(() => r()));

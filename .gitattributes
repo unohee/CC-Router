@@ -1,0 +1,21 @@
+# Git for Windows defaults core.autocrlf to true, which rewrites every text file
+# to CRLF on checkout; eol=lf on `*` overrides that and core.eol=crlf with it.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.br binary
+
+# These run under bash on the router host, where a trailing CR breaks set -euo pipefail.
+*.sh text eol=lf

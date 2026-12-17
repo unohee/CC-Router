@@ -105,3 +105,47 @@ export async function waitFor(check: () => boolean | Promise<boolean>, what: str
     await new Promise(r => setTimeout(r, 20));
   }
 }
+
+/**
+ * Ask a router child process to stop, on the signal this platform delivers.
+ *
+ * On Windows `SIGTERM` to another process is a plain terminate: the router's
+ * drain handler never runs, so a test that expects a stream to finish (or a
+ * `router.json` to be removed) sees a process that vanished instead. SIGBREAK
+ * is the signal Node raises on Windows that a process can be sent, and
+ * `stopDaemon` sends it there for the same reason.
+ */
+export function stopSignal(platform: NodeJS.Platform = process.platform): NodeJS.Signals {
+  return platform === "win32" ? "SIGBREAK" : "SIGTERM";
+}
+
+export function signalStop(child: ChildProcess, platform: NodeJS.Platform = process.platform): void {
+  child.kill(stopSignal(platform));
+}
+
+/**
+ * Ask a router child to drain and exit, the way `cc-router stop` does it: over HTTP,
+ * which is the only path Windows has. Falls back to the signal when the port does not
+ * answer, so a router wedged before it started serving is still stopped.
+ *
+ * Returns once the stop was asked for (202), not once the process has exited; the
+ * caller waits for `exit` itself, as it does after a signal.
+ */
+export async function requestStop(child: ChildProcess, base: string, secret = ""): Promise<void> {
+  if (child.exitCode !== null) return;
+  let refused: string | null = null;
+  try {
+    const res = await fetch(`${base}/cc-router/stop`, {
+      method: "POST",
+      headers: secret ? { authorization: `Bearer ${secret}` } : {},
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (res.ok) return;
+    refused = `HTTP ${res.status}`;
+  } catch { /* the port is gone: fall through to the signal */ }
+  // A refused stop is silent on Windows: the signal fallback ends the process without
+  // draining, so the test goes on to fail on what the stop should have saved. Say which
+  // one happened, so the cause is in the output rather than in the next assertion.
+  if (refused) process.stderr.write(`requestStop: ${base}/cc-router/stop answered ${refused}\n`);
+  signalStop(child);
+}

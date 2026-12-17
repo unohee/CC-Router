@@ -1,4 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
+import { join } from "node:path";
+
+// The test asserts the path the code builds, so it must be built the way the code
+// builds it: on Windows that separator is a backslash.
+const HOME = join("/", "tmp", "home");
 import {
   codexBaseUrlFromRouterUrl,
   writeCodexRouterConfig,
@@ -11,7 +16,7 @@ describe("writeCodexRouterConfig", () => {
     const mkdirSync = vi.fn();
 
     const output = writeCodexRouterConfig({
-      homeDir: "/tmp/home",
+      homeDir: HOME,
       baseUrl: "http://localhost:3456/v1",
       tokenEnvKey: "CC_ROUTER_TOKEN",
       fs: {
@@ -22,7 +27,7 @@ describe("writeCodexRouterConfig", () => {
       },
     });
 
-    expect(output.path).toBe("/tmp/home/.codex/config.toml");
+    expect(output.path).toBe(join(HOME, ".codex", "config.toml"));
     expect(writeFileSync.mock.calls[0][1]).toContain("[model_providers.cc-router]");
     expect(writeFileSync.mock.calls[0][1]).toContain("base_url = \"http://localhost:3456/v1\"");
     expect(writeFileSync.mock.calls[0][1]).toContain("wire_api = \"responses\"");
@@ -48,7 +53,7 @@ describe("writeCodexRouterConfig", () => {
     ].join("\n");
 
     writeCodexRouterConfig({
-      homeDir: "/tmp/home",
+      homeDir: HOME,
       baseUrl: "http://localhost:3456/v1",
       tokenEnvKey: "CC_ROUTER_TOKEN",
       fs: {
@@ -71,7 +76,7 @@ describe("writeCodexRouterConfig", () => {
     const writeFileSync = vi.fn();
 
     writeCodexRouterConfig({
-      homeDir: "/tmp/home",
+      homeDir: HOME,
       baseUrl: "http://localhost:3456/v1",
       tokenEnvKey: "CC_ROUTER_TOKEN",
       defaultModel: "openai/gpt-5-codex",
@@ -105,7 +110,7 @@ describe("writeCodexRouterConfigFromClient", () => {
         remoteSecret: "secret",
       },
     }, {
-      homeDir: "/tmp/home",
+      homeDir: HOME,
       defaultModel: "openai/default",
       fs: {
         existsSync: () => false,

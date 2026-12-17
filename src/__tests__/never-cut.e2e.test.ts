@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import {
   FakeOAuth, isCompleteStream, listen, readStream, sendMessage, sseEvents, startRouter, type RouterRun,
 } from "./helpers/continuity-harness.js";
-import { waitFor } from "./helpers/router-process.js";
+import { waitFor, signalStop } from "./helpers/router-process.js";
 
 // The continuity guarantee, end to end: while another seat has quota, every
 // client request either completes or ends in a form Claude Code retries
@@ -263,7 +263,7 @@ describe("never cut while another seat has quota", { timeout: 120_000 }, () => {
     const stopping = Array.from({ length: 3 }, (_, i) => outcomeOf(r.base, { stream: true, session: `stop-${i}` }));
     const before = up!.hits.length;
     await waitFor(() => up!.hits.length >= before + 3, "the streams to start");
-    r.child.kill("SIGTERM");
+    signalStop(r.child);
     expect(await Promise.all(stopping)).toEqual(["ok", "ok", "ok"]);
     expect(await r.exited()).toBe(0);
   });
