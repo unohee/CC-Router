@@ -72,13 +72,28 @@ describe("check-client-conformance", () => {
     // agree. Only a fixture whose parts have different digit counts separates
     // them ("2.1.10" sorts above "2.1.9" numerically, below it as a string),
     // and it also pins the bare-string vs {version} shapes the file allows.
+    //
+    // Asserted as relative order rather than an exact array. The checker
+    // compares with localeCompare, whose collation is ICU-backed, so a
+    // position-wise expectation would also be a claim about the ICU build of
+    // whatever platform runs it -- and this suite runs on three OSes and two
+    // Node majors. Measured today, the digit-run order is identical on Node
+    // 22 (ICU 77.1) and 24 (ICU 78.3) and across ko-KR, en-US, de-DE, tr-TR,
+    // ja-JP, zh-CN, ar-EG and hi-IN, so the exact form would pass; it is still
+    // the wrong shape, because it would fail on a collation difference that is
+    // not a bug. Relative order tests the rule and nothing else.
     const dir = mkdtempSync(join(tmpdir(), "cc-verified-"));
     const file = join(dir, "verified-clients.json");
     writeFileSync(file, JSON.stringify({
       verified: [{ version: "2.1.9" }, { version: "2.1.10" }, { version: "2.1.100" }, "2.2.0"],
     }));
     try {
-      expect(checker.verifiedVersions(file)).toEqual(["2.2.0", "2.1.100", "2.1.10", "2.1.9"]);
+      const got = checker.verifiedVersions(file);
+      // The bare string "2.2.0" is read as a version, not dropped: newest first.
+      expect(got[0]).toBe("2.2.0");
+      // The three that a lexicographic sort orders the other way round.
+      expect(got.indexOf("2.1.100")).toBeLessThan(got.indexOf("2.1.10"));
+      expect(got.indexOf("2.1.10")).toBeLessThan(got.indexOf("2.1.9"));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
