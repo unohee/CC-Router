@@ -14,7 +14,7 @@ import { SCENARIOS_2, type Scenario2 } from "./balance/scenarios-2.js";
 import { regressions, score, type ScenarioScore } from "./balance/score.js";
 import { regressions2, score2, strictlyBetter2, type ScenarioScore2 } from "./balance/score-2.js";
 import { simulate } from "./balance/sim.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // What a reload does to pins and load, and what failover does to them.
 // Every deploy is a reload: the pins come back from sessions.json. Before
@@ -320,7 +320,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 15_000))]);
       if (child.exitCode !== null) return true;
       child.kill("SIGKILL");

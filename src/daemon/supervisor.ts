@@ -269,6 +269,10 @@ export function runSupervisor(opts: SupervisorOptions): SupervisorHandle {
   process.on("SIGHUP", () => { void sup.reload("SIGHUP"); });
   process.on("SIGTERM", () => { void sup.stop("SIGTERM"); });
   process.on("SIGINT", () => { void sup.stop("SIGINT"); });
+  // On Windows SIGTERM from another process does not reach the handler above, so a stop
+  // would kill the supervisor and leave its workers running. SIGBREAK is the signal Node
+  // raises there that a process can be sent; `cc-router stop` sends it.
+  process.on("SIGBREAK", () => { void sup.stop("SIGBREAK"); });
   void sup.startFirst();
   return sup;
 }

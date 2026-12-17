@@ -4,7 +4,7 @@ import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import chalk from "chalk";
 import { LOG_PATH, PROXY_PORT } from "../config/paths.js";
-import { ensureConfigDir } from "../config/manager.js";
+import { ensureConfigDir, readConfig } from "../config/manager.js";
 import { writePid, getRunningPid, isProcessAlive, removePid, isProxyRunning } from "./pid.js";
 import { isWindows } from "../utils/platform.js";
 
@@ -81,17 +81,38 @@ export async function launchDaemon(opts: LaunchOptions = {}): Promise<boolean> {
   }
 }
 
+/** Ask the running router to drain and exit, over HTTP: the one path Windows has. */
+async function requestStop(port: number): Promise<boolean> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/cc-router/stop`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${readConfig().proxySecret ?? ""}` },
+      signal: AbortSignal.timeout(2_000),
+    });
+    return res.status === 202;
+  } catch {
+    return false;
+  }
+}
+
 /** Stop the cc-router daemon process. */
 export async function stopDaemon(port = PROXY_PORT): Promise<boolean> {
   // Try PID-based stop first
   const pid = getRunningPid();
   if (pid !== null) {
-    try {
-      process.kill(pid, "SIGTERM");
-    } catch {
-      // Already dead
-      removePid();
-      return true;
+    // A signal is the fallback, not the way in: on Windows `process.kill(pid,
+    // "SIGTERM")` ends the process without draining, and SIGBREAK reaches a process
+    // only from Ctrl+Break, so no signal can ask the router to finish its streams
+    // there. The HTTP endpoint works on every platform, and the signal covers a router
+    // whose port is unreachable but whose pid is still alive.
+    if (!await requestStop(port)) {
+      try {
+        process.kill(pid, isWindows() ? "SIGBREAK" : "SIGTERM");
+      } catch {
+        // Already dead
+        removePid();
+        return true;
+      }
     }
 
     // Wait for graceful shutdown (up to 5s)

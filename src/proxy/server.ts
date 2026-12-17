@@ -990,6 +990,20 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     res.set("allow", "GET, HEAD").status(405).json({ error: "method not allowed" });
   });
 
+  // Drain and exit, asked for by a client rather than by a signal. Windows has no
+  // signal another process can deliver: `process.kill(pid, "SIGTERM")` there ends
+  // the process outright, and Node documents SIGBREAK as arriving only from
+  // Ctrl+Break, so `cc-router stop` had no way to let the router finish what was in
+  // flight. Answer first, then drain, so the caller sees its request acknowledged.
+  app.post("/cc-router/stop", (_req, res) => {
+    if (draining) { res.status(202).json({ draining: true }); return; }
+    res.status(202).json({ draining: true, reason: "stop requested" });
+    setTimeout(() => { void drainAndExit("stop requested over http", true); }, 10).unref();
+  });
+  app.all("/cc-router/stop", (_req, res) => {
+    res.set("allow", "POST").status(405).json({ error: "method not allowed" });
+  });
+
   app.get("/cc-router/health", (_req, res) => {
     // Sweep expired cooldowns on each poll so the dashboard reflects recovery
     // even during idle periods when no /v1 request would trigger getNext().
@@ -2490,6 +2504,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   };
   process.on("SIGTERM", onStopSignal("SIGTERM"));
   process.on("SIGINT", onStopSignal("SIGINT"));
+  // Windows has no SIGTERM from another process: `process.kill(pid, "SIGTERM")` becomes a
+  // plain terminate there, so the drain above never runs and a stop loses what is in
+  // flight. SIGBREAK is the signal Node raises on Windows that a process can be sent, and
+  // `cc-router stop` sends it (daemon/launcher.ts).
+  process.on("SIGBREAK", onStopSignal("SIGBREAK"));
 
   if (supervised) {
     process.on("message", (m: unknown) => {

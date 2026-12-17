@@ -6,7 +6,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // End to end through the real proxy: with the account's only throttle slot held
 // by a long streaming turn, a classifier-shaped request is admitted at once
@@ -85,7 +85,7 @@ it("lets a short request skip the throttle wait and logs every wait", async () =
     controller.abort();
     for (const res of held) res.end();
     const exited = once(child, "exit");
-    child.kill("SIGTERM");
+    signalStop(child);
     if (child.exitCode === null) await exited;
     await new Promise<void>(r => upstream.close(() => r()));
     rmSync(dir, { recursive: true, force: true });

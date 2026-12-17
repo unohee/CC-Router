@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { FakeOAuth, listen, startRouter, type RouterRun } from "./helpers/continuity-harness.js";
-import { waitFor } from "./helpers/router-process.js";
+import { waitFor, signalStop } from "./helpers/router-process.js";
 
 // The continuity guarantee assumes that every ending the router produces while
 // another seat has quota is one Claude Code itself retries. The never-cut suite
@@ -304,7 +304,7 @@ describe.skipIf(!CLAUDE)("the real Claude Code client through the router", { tim
     cleanup.push(async () => { await second?.stop(); });
     up.onStream = n => {
       if (n !== 1) return;
-      first.child.kill("SIGTERM");
+      signalStop(first.child);
       void first.exited().then(async () => {
         second = await startRouter({ mode: "standalone", upstreamPort: port, seats: SEATS(2), env, port: routerPort });
       });

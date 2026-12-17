@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { createSeats, isFirstPlacement, seatMetrics, worstWindowUtil, PLACEMENT_REASONS, type SeatSources } from "../proxy/seat-metrics.js";
 import { DAY_MS, HOUR_MS, RETENTION_DAYS, UsageHistory, type UsageFile } from "../proxy/usage-history.js";
 import type { Account } from "../proxy/types.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // Seat metrics and predicates moved out of server.ts so the balance simulator
 // can drive exactly what production ranks on. These tests pin the moved code to
@@ -246,7 +246,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },

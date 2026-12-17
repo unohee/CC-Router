@@ -10,7 +10,8 @@ import {
   QuotaHistory, QUOTA_HISTORY_DEFAULT_DAYS, parseQuotaDays, quotaHistoryView, sanitizeAccountId, type QuotaFile,
 } from "../proxy/quota-history.js";
 import { createUsageFlusher, readUsageFile, writeUsageFile } from "../config/usage-store.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
+import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 // Per-account quota readings over time, for the supply model: at most one per
 // account per hour, kept 92 days in an atomic 0600 file beside accounts.json,
@@ -108,7 +109,7 @@ describe("on disk", () => {
       const flush = createUsageFlusher(q, path, () => {}, undefined, "quota history");
       flush();
       expect(q.dirty).toBe(false);
-      expect(statSync(path).mode & 0o777).toBe(0o600);
+      if (hasPosixModes()) expect(modeOf(path)).toBe(0o600);
       expect(existsSync(`${path}.tmp`)).toBe(false);
       const file = JSON.parse(readFileSync(path, "utf-8")) as QuotaFile;
       expect(file.version).toBe(1);
@@ -222,7 +223,7 @@ async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },
@@ -289,7 +290,7 @@ describe("quota history through a real router", () => {
 
       await r.stop();
       const path = join(dir, "quota-history.json");
-      expect(statSync(path).mode & 0o777).toBe(0o600);
+      if (hasPosixModes()) expect(modeOf(path)).toBe(0o600);
       expect((JSON.parse(readFileSync(path, "utf-8")) as QuotaFile).rows).toHaveLength(1);
 
       r = await startRouter(dir, upstreamPort);
