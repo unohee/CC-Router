@@ -1,5 +1,5 @@
-// Exits nonzero while any Claude Code version the live router served is newer than
-// the newest one in src/continuity/verified-clients.json.
+// Exits nonzero while any Claude Code version the live router served is missing
+// from src/continuity/verified-clients.json.
 //
 //   node scripts/check-client-conformance.mjs               the live router, from $DEPLOY_HEALTH_URL
 //   node scripts/check-client-conformance.mjs --offline     the file alone, no network
@@ -22,11 +22,6 @@ function verifiedVersions(path = VERIFIED) {
     .map(v => (typeof v === "string" ? v : v?.version))
     .filter(v => typeof v === "string")
     .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
-}
-
-/** Whether dotted `a` is newer than `b`, compared numerically. */
-function newerThan(a, b) {
-  return a.localeCompare(b, undefined, { numeric: true }) > 0;
 }
 
 /** The live router's base URL: an argument, or $DEPLOY_HEALTH_URL from the deploy env file. */
@@ -67,16 +62,18 @@ async function main(argv, { log = console.log, error = console.error } = {}) {
     error(`check-client-conformance: ${base}/cc-router/health did not answer: ${err.message}`);
     return 2;
   }
-  const served = health?.continuity?.clients?.unverified;
-  const listed = Array.isArray(served) ? served.filter(v => typeof v === "string") : [];
-  // The router computes its list from the build it is running, so it keeps naming
-  // versions verified after that build shipped, and versions older than the newest
-  // verified one. Neither can be cleared by a verification run, so only a version
-  // newer than the newest verified one fails this check.
-  const newest = verified[0];
-  const unverified = listed.filter(v => newerThan(v, newest));
+  // Every version the router served in the last day, judged against this file. The
+  // router also reports its own `unverified` list, but that one is computed by the
+  // build it happens to be running: a router deployed before a version was verified
+  // goes on calling it unverified, and the list could never clear.
+  const served = health?.continuity?.clients?.versions;
+  const versions = Array.isArray(served)
+    ? served.map(v => (typeof v === "string" ? v : v?.version)).filter(v => typeof v === "string")
+    : [];
+  const known = new Set(verified);
+  const unverified = versions.filter(v => !known.has(v));
   if (unverified.length === 0) {
-    log(`every client version served in the last day is verified up to ${newest}`);
+    log(`every client version served in the last day is verified (${verified.join(", ")})`);
     return 0;
   }
   error(`check-client-conformance: unverified Claude Code version(s) served: ${unverified.join(", ")}`);

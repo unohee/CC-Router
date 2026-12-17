@@ -12,9 +12,9 @@ const quiet = () => ({ log: () => {}, error: () => {} });
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-/** A health answer as the router sends it: continuity.clients.unverified. */
-function health(unverified: string[]): Response {
-  return new Response(JSON.stringify({ continuity: { clients: { unverified } } }), {
+/** A health answer as the router sends it: continuity.clients.versions. */
+function health(versions: string[]): Response {
+  return new Response(JSON.stringify({ continuity: { clients: { versions: versions.map(version => ({ version })) } } }), {
     status: 200, headers: { "content-type": "application/json" },
   });
 }
@@ -25,14 +25,17 @@ describe("check-client-conformance", () => {
     await expect(checker.main(["http://router.test"], quiet())).resolves.toBe(0);
   });
 
-  it("passes when the only unverified versions are older than the newest verified one", async () => {
-    // The router's list is computed by the build it is running, so it goes on naming
-    // versions this file verified after that build shipped. Those are not news.
-    vi.stubGlobal("fetch", async () => health(["2.1.339", "2.1.327"]));
+  it("passes for a served version this file has verified, whatever the router calls it", async () => {
+    // The router's own `unverified` list is computed by the build it is running, so a
+    // router deployed before a version was verified keeps calling it unverified. The
+    // check reads the served versions and judges them against this file instead.
+    vi.stubGlobal("fetch", async () => new Response(JSON.stringify({
+      continuity: { clients: { unverified: ["2.1.339"], versions: [{ version: "2.1.339" }] } },
+    }), { status: 200 }));
     await expect(checker.main(["http://router.test"], quiet())).resolves.toBe(0);
   });
 
-  it("fails when a version newer than every verified one is being served", async () => {
+  it("fails when any served version is missing from this file", async () => {
     vi.stubGlobal("fetch", async () => health(["2.1.351", "2.1.399"]));
     await expect(checker.main(["http://router.test"], quiet())).resolves.toBe(1);
   });
