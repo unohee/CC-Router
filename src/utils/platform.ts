@@ -1,17 +1,17 @@
 export type Platform = "macos" | "linux" | "windows";
 
-export function detectPlatform(): Platform {
-  switch (process.platform) {
+export function detectPlatform(raw: NodeJS.Platform = process.platform): Platform {
+  switch (raw) {
     case "darwin": return "macos";
     case "win32":  return "windows";
     default:       return "linux";
   }
 }
 
-export function isWindows(): boolean {
-  return process.platform === "win32";
+export function isWindows(raw: NodeJS.Platform = process.platform): boolean {
+  return raw === "win32";
 }
 
-export function isMacos(): boolean {
-  return process.platform === "darwin";
+export function isMacos(raw: NodeJS.Platform = process.platform): boolean {
+  return raw === "darwin";
 }

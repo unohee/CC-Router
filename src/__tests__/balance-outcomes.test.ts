@@ -6,13 +6,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { readRepoText } from "./helpers/repo-text.js";
 import { QuotaHistory, strandedSeats, STRANDED_WEEK_LEFT, type QuotaFile } from "../proxy/quota-history.js";
 import { balanceView, OUTCOMES_DAYS } from "../proxy/balance-view.js";
 import { emptyPlacementCounts } from "../proxy/seat-metrics.js";
 import { HOUR_MS, DAY_MS } from "../proxy/usage-history.js";
 import { WEEK_SEC } from "../proxy/weekly-pace.js";
 import type { Account } from "../proxy/types.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // Outcomes: whether placement worked, per seat, kept in the hourly quota store.
 // What placement sees right now is in health.balance already; these say what
@@ -234,7 +235,7 @@ describe("health balance", () => {
     expect(src).toMatch(/quotaHistory\.noteElapsedResets\(now\)/);
     expect(src).toMatch(/for \(const id of strandedSeats\(seats, cap, now \/ 1000\)\) quotaHistory\.noteStranded\(id, outcomesTickMs \/ 60_000, now\)/);
     expect(src).toMatch(/usable: a\.enabled && a\.healthy && a\.authState !== "needs-relogin"/);
-    const smoke = readFileSync(fileURLToPath(new URL("../../scripts/smoke-remote.sh", import.meta.url)), "utf8");
+    const smoke = readRepoText(new URL("../../scripts/smoke-remote.sh", import.meta.url));
     expect(smoke).toMatch(/x\.outcomes\.strandedMinutes/);
     expect(smoke).toMatch(/\[smoke\] outcomes/);
   });
@@ -309,7 +310,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`, SECRET);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 15_000))]);
       if (child.exitCode !== null) return true;
       child.kill("SIGKILL");

@@ -15,6 +15,7 @@
  *   crash    a worker that dies unexpectedly is replaced after a short delay.
  */
 import cluster, { type Worker } from "node:cluster";
+import { createServer } from "node:http";
 import { isFromWorker, type FromWorker, type HandoffReport, type SupervisorView, type ToWorker } from "./handoff-protocol.js";
 
 export interface SupervisorOptions {
@@ -36,6 +37,8 @@ export interface SupervisorOptions {
   log?: (msg: string) => void;
   /** Exit the process once every worker has stopped (default true; tests keep it running). */
   exitWhenStopped?: boolean;
+  /** Loopback port for POST /reload and /stop on the supervisor; absent, none. */
+  controlPort?: number;
 }
 
 export interface SupervisorHandle {
@@ -139,6 +142,10 @@ class Supervisor implements SupervisorHandle {
     cluster.setupPrimary({ exec, args, execArgv: execArgv ?? process.execArgv });
     const w = cluster.fork({ ...env, CC_ROUTER_SUPERVISED: "1" });
     w.on("exit", (code, signal) => this.onExit(w, code, signal));
+    w.on("message", (m: unknown) => {
+      if (isFromWorker(m) && m.cc === "reload") void this.reload("reload requested over http");
+      if (isFromWorker(m) && m.cc === "stop") void this.stop("stop requested over http");
+    });
     return w;
   }
 
@@ -269,6 +276,32 @@ export function runSupervisor(opts: SupervisorOptions): SupervisorHandle {
   process.on("SIGHUP", () => { void sup.reload("SIGHUP"); });
   process.on("SIGTERM", () => { void sup.stop("SIGTERM"); });
   process.on("SIGINT", () => { void sup.stop("SIGINT"); });
+  // On Windows SIGTERM from another process does not reach the handler above, so a stop
+  // would kill the supervisor and leave its workers running. SIGBREAK is the signal Node
+  // raises there that a process can be sent; `cc-router stop` sends it.
+  process.on("SIGBREAK", () => { void sup.stop("SIGBREAK"); });
+  // The primary hands the router's own connections out round-robin, so a request there may
+  // reach any worker; Windows has no SIGHUP to fall back on.
+  serveControl(sup, opts);
   void sup.startFirst();
   return sup;
+}
+
+/** POST /reload and /stop on the supervisor's control port. */
+function serveControl(sup: Supervisor, opts: SupervisorOptions): void {
+  const port = opts.controlPort;
+  if (!port) return;
+  const server = createServer(async (req, res) => {
+    const send = (code: number, body: object) => {
+      res.writeHead(code, { "content-type": "application/json" });
+      res.end(JSON.stringify(body));
+    };
+    if (req.method !== "POST") { send(405, { error: "method not allowed" }); return; }
+    req.resume();
+    if (req.url === "/reload") { send(202, { reload: true }); void sup.reload("reload requested on the control port"); return; }
+    if (req.url === "/stop") { send(202, { stopping: true }); void sup.stop("stop requested on the control port"); return; }
+    send(404, { error: "not found" });
+  });
+  server.listen(port, "127.0.0.1");
+  server.unref();
 }

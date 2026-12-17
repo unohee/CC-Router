@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // A blocked client must be turned away before the router picks an account, so the
 // proof is on the far side: the fake upstream counts what actually reaches it and
@@ -83,7 +83,7 @@ async function withRouter(config: Record<string, unknown>, run: (ctx: Ctx) => Pr
       logs: () => logs,
     });
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => upstream.close(() => r()));
