@@ -17,7 +17,21 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = dirname(dirname(here));
 const suite = join(here, "client-conformance.real.test.ts");
-const vitest = join(repo, "node_modules", "vitest", "vitest.mjs");
+
+// Walk up the way Node resolves, not repo-relative: in a checkout without its own
+// node_modules (a fresh worktree, a detached verification checkout) the joined
+// path is a file that does not exist, and every case below failed with
+// `expected 1 to be +0` for a reason unrelated to what it measures.
+const vitest = ((): string => {
+  let dir = repo;
+  for (;;) {
+    const candidate = join(dir, "node_modules", "vitest", "vitest.mjs");
+    if (existsSync(candidate)) return candidate;
+    const up = dirname(dir);
+    if (up === dir) throw new Error("vitest is not installed: no node_modules/vitest/vitest.mjs above this checkout");
+    dir = up;
+  }
+})();
 
 /** Runs the suite in its own process with the environment it is given. */
 function runSuite(env: Record<string, string>): { code: number; out: string } {
