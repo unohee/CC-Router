@@ -23,6 +23,8 @@ import { mountWebApp } from "./web-app.js";
  */
 
 export const DASHBOARD_PATH = "/cc-router/dashboard";
+/** The pre-Svelte page, kept reachable for comparison until it is deleted. */
+export const LEGACY_DASHBOARD_PATH = "/cc-router/dashboard/legacy";
 /** The page's script hard-codes this string; a test keeps the two in step. */
 export const USAGE_HISTORY_PATH = "/cc-router/usage-history";
 /** The activity chart's time series; hard-coded in the script the same way. */
@@ -2179,7 +2181,7 @@ export function mountWebDashboard(app: Express, opts: WebDashboardOptions = {}):
       sendAggregate(res, () => series(one(req.query["range"]), one(req.query["tz"])), "usage series is unavailable");
     });
   }
-  app.get(DASHBOARD_PATH, (_req: Request, res: Response) => {
+  app.get(LEGACY_DASHBOARD_PATH, (_req: Request, res: Response) => {
     res.set({
       "content-type": "text/html; charset=utf-8",
       "content-security-policy": DASHBOARD_CSP,

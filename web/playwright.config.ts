@@ -15,7 +15,7 @@ export default defineConfig({
   webServer: {
     command: `npx tsx web/e2e/fixture-server.ts --port ${E2E_PORT}`,
     cwd: "..",
-    url: `${BASE_URL}/cc-router/next`,
+    url: `${BASE_URL}/cc-router/dashboard`,
     reuseExistingServer: false,
     timeout: 60_000,
   },

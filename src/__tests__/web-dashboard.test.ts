@@ -7,6 +7,7 @@ import express from "express";
 import {
   DASHBOARD_CSP,
   DASHBOARD_PATH,
+  LEGACY_DASHBOARD_PATH,
   DASHBOARD_SCRIPT,
   USAGE_HISTORY_PATH,
   USAGE_SERIES_PATH,
@@ -260,7 +261,7 @@ describe("dashboard route", () => {
 
   it("serves the page with the hardening headers", async () => {
     const base = await serve();
-    const res = await fetch(base + DASHBOARD_PATH);
+    const res = await fetch(base + LEGACY_DASHBOARD_PATH);
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
     expect(res.headers.get("content-security-policy")).toBe(DASHBOARD_CSP);
