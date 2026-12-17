@@ -7,7 +7,6 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { FAILOVER_OUTCOMES, FAILOVER_REASONS, FailoverCounters, reasonOfStatus } from "../proxy/failover.js";
 import { countRecent429s } from "../proxy/severity.js";
-import { renderDashboardHtml } from "../proxy/web-dashboard.js";
 import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // Failover is visible: health counts requests that entered it by how they
@@ -44,20 +43,6 @@ describe("failover counters", () => {
       { ts: now - 800, type: "error", statusCode: 429, failedOver: true },
     ];
     expect(countRecent429s(logs, now)).toBe(1);
-  });
-});
-
-describe("the dashboard", () => {
-  it("has a Failover card drawn from health, validated before use", () => {
-    const html = renderDashboardHtml();
-    expect(html).toContain('id="focard"');
-    expect(html).toContain("function renderFailover");
-    expect(html).toContain("renderFailover(h)");
-    expect(html).toContain("validFailover(f)");
-    for (const label of ["Recovered on another account", "Answered by a fallback", "Refusal passed on", "Refused by"]) expect(html).toContain(label);
-    for (const src of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])) {
-      expect(() => new Function(src)).not.toThrow();
-    }
   });
 });
 

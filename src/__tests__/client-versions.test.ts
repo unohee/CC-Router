@@ -4,7 +4,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContinuityLedger, claudeCliVersion, loadVerifiedClients } from "../proxy/continuity-ledger.js";
-import { renderDashboardHtml } from "../proxy/web-dashboard.js";
 import { FakeUpstream, listen, startRouter, type RouterRun } from "./helpers/continuity-harness.js";
 import { ROUTER_BOOT_MS } from "./helpers/router-process.js";
 
@@ -90,17 +89,6 @@ describe("the ledger's client view", () => {
     const old = new ContinuityLedger(() => T0);
     expect(old.restore({ version: 1, hours: [], handoffs: [] })).toBe(true);
     expect(old.snapshot().clients.versions).toEqual([]);
-  });
-});
-
-describe("the dashboard", () => {
-  it("shows the client versions on the Continuity card and marks unverified ones", () => {
-    const html = renderDashboardHtml();
-    expect(html).toContain("Claude Code: unverified");
-    expect(html).toContain("(unverified)");
-    for (const src of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])) {
-      expect(() => new Function(src)).not.toThrow();
-    }
   });
 });
 

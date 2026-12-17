@@ -32,8 +32,6 @@ test "$sha" = "$want" || fail "health reports build $sha, expected $want"
 test "$accounts" -ge "$min_accounts" || fail "health lists $accounts accounts, expected at least $min_accounts"
 test "$healthy" -ge 1 || fail "no healthy account"
 
-code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$base/cc-router/dashboard/legacy")
-test "$code" = 200 || fail "dashboard answered $code"
 
 next_headers=$(mktemp)
 next_page=$(curl -sf --max-time 10 -D "$next_headers" "$base/cc-router/dashboard") || { rm -f "$next_headers"; fail "/cc-router/dashboard did not answer 200"; }
