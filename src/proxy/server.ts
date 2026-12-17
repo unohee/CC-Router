@@ -990,11 +990,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     res.set("allow", "GET, HEAD").status(405).json({ error: "method not allowed" });
   });
 
-  // Drain and exit, asked for by a client rather than by a signal. Windows has no
-  // signal another process can deliver: `process.kill(pid, "SIGTERM")` there ends
-  // the process outright, and Node documents SIGBREAK as arriving only from
-  // Ctrl+Break, so `cc-router stop` had no way to let the router finish what was in
-  // flight. Answer first, then drain, so the caller sees its request acknowledged.
+  // Windows has no signal another process can deliver: SIGTERM ends the process outright
+  // and SIGBREAK arrives only from Ctrl+Break.
   app.post("/cc-router/stop", (_req, res) => {
     res.status(202).json({ draining: true, reason: "stop requested" });
     if (supervised) { send({ cc: "stop" }); return; }

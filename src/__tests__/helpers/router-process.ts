@@ -124,12 +124,8 @@ export function signalStop(child: ChildProcess, platform: NodeJS.Platform = proc
 }
 
 /**
- * Ask a router child to drain and exit, the way `cc-router stop` does it: over HTTP,
- * which is the only path Windows has. Falls back to the signal when the port does not
- * answer, so a router wedged before it started serving is still stopped.
- *
- * Returns once the stop was asked for (202), not once the process has exited; the
- * caller waits for `exit` itself, as it does after a signal.
+ * Ask a router child to drain and exit, the way `cc-router stop` does it.
+ * Returns once the stop was asked for, not once the process has exited.
  */
 export async function requestStop(child: ChildProcess, base: string, secret = ""): Promise<void> {
   if (child.exitCode !== null) return;
@@ -143,9 +139,8 @@ export async function requestStop(child: ChildProcess, base: string, secret = ""
     if (res.ok) return;
     refused = `HTTP ${res.status}`;
   } catch { /* the port is gone: fall through to the signal */ }
-  // A refused stop is silent on Windows: the signal fallback ends the process without
-  // draining, so the test goes on to fail on what the stop should have saved. Say which
-  // one happened, so the cause is in the output rather than in the next assertion.
+  // On Windows the fallback signal cannot drain, so a silent refusal surfaces later as a
+  // missing file; name it here.
   if (refused) process.stderr.write(`requestStop: ${base}/cc-router/stop answered ${refused}\n`);
   signalStop(child);
 }

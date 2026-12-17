@@ -81,7 +81,7 @@ export async function launchDaemon(opts: LaunchOptions = {}): Promise<boolean> {
   }
 }
 
-/** Ask the running router to drain and exit, over HTTP: the one path Windows has. */
+/** Ask the running router to drain and exit over HTTP (the one drain path Windows has). */
 async function requestStop(port: number): Promise<boolean> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/cc-router/stop`, {
@@ -100,11 +100,9 @@ export async function stopDaemon(port = PROXY_PORT): Promise<boolean> {
   // Try PID-based stop first
   const pid = getRunningPid();
   if (pid !== null) {
-    // A signal is the fallback, not the way in: on Windows `process.kill(pid,
-    // "SIGTERM")` ends the process without draining, and SIGBREAK reaches a process
-    // only from Ctrl+Break, so no signal can ask the router to finish its streams
-    // there. The HTTP endpoint works on every platform, and the signal covers a router
-    // whose port is unreachable but whose pid is still alive.
+    // Windows has no signal that reaches a handler: SIGTERM ends the process outright and
+    // SIGBREAK arrives only from Ctrl+Break. The signal here covers a router whose port
+    // does not answer but whose pid is alive.
     if (!await requestStop(port)) {
       try {
         process.kill(pid, isWindows() ? "SIGBREAK" : "SIGTERM");

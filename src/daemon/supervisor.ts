@@ -37,7 +37,7 @@ export interface SupervisorOptions {
   log?: (msg: string) => void;
   /** Exit the process once every worker has stopped (default true; tests keep it running). */
   exitWhenStopped?: boolean;
-  /** Loopback port for POST /reload and /stop on the supervisor itself; 0 or absent, none. */
+  /** Loopback port for POST /reload and /stop on the supervisor; absent, none. */
   controlPort?: number;
 }
 
@@ -280,10 +280,8 @@ export function runSupervisor(opts: SupervisorOptions): SupervisorHandle {
   // would kill the supervisor and leave its workers running. SIGBREAK is the signal Node
   // raises there that a process can be sent; `cc-router stop` sends it.
   process.on("SIGBREAK", () => { void sup.stop("SIGBREAK"); });
-  // A control port of its own, on loopback: the primary owns the workers' socket and
-  // hands connections out round-robin, so a request to the router's own address may be
-  // answered by any worker and cannot ask the *supervisor* for a handover. Windows has no
-  // SIGHUP, so without this there is no way to reload a supervised router there.
+  // The primary hands the router's own connections out round-robin, so a request there may
+  // reach any worker; Windows has no SIGHUP to fall back on.
   serveControl(sup, opts);
   void sup.startFirst();
   return sup;
