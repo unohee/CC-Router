@@ -89,6 +89,12 @@ describe("check-client-conformance", () => {
     }));
     try {
       const got = checker.verifiedVersions(file);
+      // Every entry survives: indexOf is -1 for a version that is missing, and
+      // -1 compares below every real index, so the order assertions below would
+      // pass with an entry silently dropped (a truncated parse, a shape the
+      // reader stopped handling). That is exactly the failure a version list
+      // can have, and the one this test must not be blind to.
+      expect(got).toHaveLength(4);
       // The bare string "2.2.0" is read as a version, not dropped: newest first.
       expect(got[0]).toBe("2.2.0");
       // The three that a lexicographic sort orders the other way round.
