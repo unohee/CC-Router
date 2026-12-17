@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { FAILOVER_STATUSES, isFailoverStatus } from "../proxy/failover.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // POST /v1/messages is retried inside the router: 429, 529, 500/502/503/504
 // and connection errors before any response byte go to the next eligible
@@ -142,7 +142,7 @@ async function withRouter(
       logs: () => logs,
     });
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 3000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => anthropic.close(() => r()));

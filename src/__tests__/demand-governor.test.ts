@@ -12,7 +12,7 @@ import {
 import { decideOllamaFallback, resolveOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import { SessionRouter, type SessionTarget, type TargetMetrics } from "../proxy/session-router.js";
 import { DEFAULT_WEEKLY_PACE, type WeeklyPaceConfig } from "../proxy/weekly-pace.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // The demand governor compares spend with the supply model's budget and
 // tightens in stages. Off by default, observe-only without enforce, and under
@@ -228,7 +228,7 @@ async function startRouter(governor: object | undefined): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, logs: () => logs, upstream, dir,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
       await new Promise<void>(r => upstream.close(() => r()));

@@ -51,7 +51,10 @@ export type ToWorker =
 
 export type FromWorker =
   | { cc: "frozen"; servedAtFreeze: number }
-  | { cc: "drained"; finished: number; dropped: number; unsaved: number; drainMs: number };
+  | { cc: "drained"; finished: number; dropped: number; unsaved: number; drainMs: number }
+  // Windows has no SIGHUP to deliver.
+  | { cc: "reload" }
+  | { cc: "stop" };
 
 export function isToWorker(m: unknown): m is ToWorker {
   return typeof m === "object" && m !== null && typeof (m as { cc?: unknown }).cc === "string";
