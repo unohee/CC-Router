@@ -12,8 +12,8 @@ const headings = (page: Page) => page.locator("h2, h3").allTextContents().then(t
 const openDiagnostics = (page: Page) => page.addInitScript(key => localStorage.setItem(key, "1"), OPEN_KEY);
 const rows = (page: Page) => page.locator("#logbody > [data-key]");
 
-test("every section of the legacy page is on /cc-router/next, under the same name", async ({ page, request }) => {
-  const legacy = await (await request.get("/cc-router/dashboard")).text();
+test("every section of the legacy page is on /cc-router/dashboard, under the same name", async ({ page, request }) => {
+  const legacy = await (await request.get("/cc-router/dashboard/legacy")).text();
   const legacyNames = [...legacy.matchAll(/<h2 id="[^"]+">([^<]+)<\/h2>/g)].map(m => m[1]);
   expect(legacyNames.filter(n => n !== "Token usage").sort()).toEqual([...SECTIONS].sort());
 
@@ -189,7 +189,7 @@ test("the new controls are big enough to hit: 32 px with a mouse, 44 px on touch
 test("a link to #ops opens the diagnostics without a remembered fold", async ({ page }) => {
   await openState(page, "healthy");
   await expect(page.locator("#focard")).toBeHidden();
-  await page.goto("/cc-router/next#ops");
+  await page.goto("/cc-router/dashboard#ops");
   await expect(page.locator("#focard")).toBeVisible();
   await page.evaluate(() => { window.location.hash = ""; });
   await page.reload();

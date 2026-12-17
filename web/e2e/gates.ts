@@ -3,7 +3,7 @@ import { expect, type Page } from "@playwright/test";
 import type { FixtureState } from "../fixtures/health";
 import { BASE_URL } from "./env";
 
-export const APP_PATH = "/cc-router/next";
+export const APP_PATH = "/cc-router/dashboard";
 
 export type HistoryVariant = "ok" | "many" | "fresh" | "empty" | "fail" | "bad";
 

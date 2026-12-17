@@ -3,7 +3,9 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import type { Express, Request, Response } from "express";
 
-export const WEB_APP_PATH = "/cc-router/next";
+export const WEB_APP_PATH = "/cc-router/dashboard";
+/** Where the app was served before the cutover; kept as a redirect so old links still land. */
+export const WEB_APP_OLD_PATH = "/cc-router/next";
 export const WEB_ASSETS_PATH = "/cc-router/ui";
 
 /**
@@ -48,6 +50,9 @@ export function mountWebApp(app: Express, root: string = defaultWebRoot()): void
   }));
   app.use(WEB_ASSETS_PATH, (_req: Request, res: Response) => {
     res.status(404).set({ "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...HARDENING }).send("not found\n");
+  });
+  app.get(WEB_APP_OLD_PATH, (_req: Request, res: Response) => {
+    res.redirect(302, WEB_APP_PATH);
   });
   app.get(WEB_APP_PATH, (_req: Request, res: Response) => {
     if (!existsSync(indexPath)) {

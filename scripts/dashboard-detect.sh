@@ -5,7 +5,7 @@
 # Dependencies: a built dist/web (npm run build), tsx, the impeccable skill binary
 # Test Status: run by milestone checks
 #
-#   scripts/dashboard-detect.sh [path]      (default path: /cc-router/next)
+#   scripts/dashboard-detect.sh [path]      (default path: /cc-router/dashboard)
 #
 # The binary is $IMPECCABLE, else ~/.claude/skills/impeccable/scripts/impeccable.
 set -euo pipefail
@@ -13,7 +13,7 @@ set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 cd "$repo"
 bin=${IMPECCABLE:-$HOME/.claude/skills/impeccable/scripts/impeccable}
-path=${1:-/cc-router/next}
+path=${1:-/cc-router/dashboard}
 states=(healthy watch problem unreachable no-reading)
 viewports=(1280x800 390x844)
 
