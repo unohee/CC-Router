@@ -77,7 +77,13 @@ async function main(argv, { log = console.log, error = console.error } = {}) {
     return 0;
   }
   error(`check-client-conformance: unverified Claude Code version(s) served: ${unverified.join(", ")}`);
-  error("  run: CC_ROUTER_REAL_CLIENT=1 CLAUDE_BIN=$(command -v claude) npx vitest run src/__tests__/client-conformance.real.test.ts");
+  // `command -v claude` is NOT what findClaude() does, and pasting it here
+  // reproduces a false green: in an interactive zsh it finds a FUNCTION and
+  // prints the bare word `claude`, which existsSync rejects, so the suite would
+  // skip and exit 0. `sh -c` is the lookup the suite itself uses, and a bare
+  // $HOME path is what the operator most often wants.
+  error('  run: CC_ROUTER_REAL_CLIENT=1 CLAUDE_BIN=$(sh -c \'command -v claude\') npx vitest run src/__tests__/client-conformance.real.test.ts');
+  error('       (or point CLAUDE_BIN at the binary directly, e.g. CLAUDE_BIN="$HOME/.local/bin/claude")');
   return 1;
 }
 
