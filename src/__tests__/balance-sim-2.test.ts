@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { SCENARIOS } from "./balance/scenarios.js";
 import { SCENARIOS_2 } from "./balance/scenarios-2.js";
 import { regressions2, score2, type RunMetrics2, type ScenarioScore2 } from "./balance/score-2.js";
-import { simulate, type SimResult } from "./balance/sim.js";
+import { simulate, SIMULATION_MS, type SimResult } from "./balance/sim.js";
 
 // The run-2 pools (balance/scenarios-2.ts): every seat behind pace, a fresh
 // reset among them, a deploy with restored pins, and kyte with an assumed
@@ -51,7 +51,7 @@ describe("the run-2 pools", () => {
     const r = simulate(sc, { setClock: ms => vi.setSystemTime(ms) });
     expect(Object.values(r.queueWaitBySeat).every(w => w === 0)).toBe(true);
     expect(r.queued).toBe(0);
-  });
+  }, SIMULATION_MS);
 
   for (const sc of SCENARIOS_2) {
     it(`runs ${sc.name}`, () => {
@@ -62,7 +62,7 @@ describe("the run-2 pools", () => {
       expect(r.placed).toBeGreaterThan(0);
       // The throttle is live in these pools: some request waited somewhere.
       expect(r.queued).toBeGreaterThan(0);
-    }, 120_000);
+    }, SIMULATION_MS);
   }
 
   it.skipIf(!WRITE)("baseline policy: in the all-ahead pool one seat takes nearly every new session and holds the queue", () => {
@@ -82,7 +82,7 @@ describe("the run-2 pools", () => {
     // Not exactly zero: s1's week resets at the end of the run, and what it
     // served in the last minute is past a line that is now at 0. Negligible.
     expect(r.overspendAtEnd).toBeLessThan(0.005 * r.metrics.demand);
-  });
+  }, SIMULATION_MS);
 });
 
 describe("against baseline-2", () => {

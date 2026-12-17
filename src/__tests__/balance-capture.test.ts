@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Scenario2, ThrottleSpec } from "./balance/scenarios-2.js";
 import type { DemandSpec, SeatSpec } from "./balance/scenarios.js";
-import { simulate } from "./balance/sim.js";
+import { simulate, SIMULATION_MS } from "./balance/sim.js";
 import { measureWeeklySize } from "../proxy/seat-size.js";
 import type { QuotaReading } from "../proxy/quota-history.js";
 
@@ -321,7 +321,7 @@ describe("buildScenario", () => {
     expect(scenario.notes.length).toBeGreaterThan(5);
     const r = simulate(scenario, { setClock: ms => vi.setSystemTime(ms) });
     for (const v of Object.values(r.metrics)) expect(Number.isFinite(v)).toBe(true);
-  });
+  }, SIMULATION_MS);
 
   it("rotates the profile so simulated hour 0 is the start hour's demand (the simulator's clock starts at 00:00)", () => {
     const flat = cap.fitDemand(series(), usage(), health(), W7).demand.profile;

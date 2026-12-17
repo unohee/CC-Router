@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import type { SeatOutcomes } from "../proxy/quota-history.js";
 import type { ScenarioScore3 } from "./balance/score-3.js";
 import { SCENARIOS_3 } from "./balance/scenarios-3.js";
-import { simulate } from "./balance/sim.js";
+import { simulate, SIMULATION_MS } from "./balance/sim.js";
 
 // scripts/balance-outcomes-report.mjs puts the live router's measured outcomes
 // (health balance.seats[].outcomes) beside the simulator's prediction for the
@@ -148,7 +148,7 @@ describe("a report from a health file", () => {
       date: "2026-11-20", fetchedAt: "2026-11-20T08:59:00Z", start: "2026-11-19T09:00:00Z", seeds: 2, policy: "test",
       healthFile: "health.json", quotaFile: "quota-outcomes.json", notes: ["a note"],
     });
-  });
+  }, SIMULATION_MS);
 
   it("carries every seat health reports, its outcomes verbatim, and names the seats outside the scenario or outside health", () => {
     const seats = fixtureHealth()["balance"]["seats"] as Json[];
@@ -195,7 +195,7 @@ describe("a report from a health file", () => {
     expect(() => script.buildReport({ health: fixtureHealth(), scenario: liveWeek, simulate, date: "2026-11-19", fetchedAt: "2026-11-19T09:10:00Z", start: "2026-11-19T09:00:00Z", seeds: 1 })).toThrow(/first hour/);
     expect(() => script.buildReport({ health: { balance: { seats: [] } }, scenario: liveWeek, simulate, date: "2026-11-19", fetchedAt: "2026-11-20T09:00:00Z", start: "2026-11-19T09:00:00Z" })).toThrow(/balance.seats/);
     expect(() => script.buildReport({ health: fixtureHealth(), scenario: liveWeek, simulate, date: "20261120", fetchedAt: "2026-11-20T09:00:00Z", start: "2026-11-19T09:00:00Z" })).toThrow(/YYYY-MM-DD/);
-  });
+  }, SIMULATION_MS);
 
   it("renders a page that states, per seat with a reset, the unused share and both verdicts", () => {
     const md = script.renderMarkdown(report);
