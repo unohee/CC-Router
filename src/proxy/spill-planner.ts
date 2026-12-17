@@ -214,6 +214,9 @@ interface TrackedSession {
   at: number;
   /** The fallback could not take it: keep it on Claude until then. */
   heldUntil: number;
+  /** A request of it was judged for the fallback since it last moved there. A
+   *  Claude answer before that is one already in flight when it moved. */
+  sentToFallback: boolean;
 }
 
 /** Decay constant of the spend rates. */
@@ -295,8 +298,7 @@ export class SpillPlanner {
         .sort((a, b) => order(a.cls) - order(b.cls) || decayed(b.rate, b.at, now) - decayed(a.rate, a.at, now));
       for (const s of out) {
         if (budget-- <= 0 || claude <= this.target) break;
-        s.lane = "fallback";
-        this.moves.toFallback++;
+        this.moveOut(s);
         claude -= decayed(s.rate, s.at, now);
       }
     } else if (claude < this.target * (1 - band)) {
@@ -311,6 +313,12 @@ export class SpillPlanner {
         claude += r;
       }
     }
+  }
+
+  private moveOut(s: TrackedSession): void {
+    s.lane = "fallback";
+    s.sentToFallback = false;
+    this.moves.toFallback++;
   }
 
   /** Whether this request's session belongs on the fallback lane (judged even when not enforcing). */
@@ -333,12 +341,13 @@ export class SpillPlanner {
         const victim = [...this.sessions.values()]
           .filter(v => v.lane === "claude" && order(v.cls) < order(cls) && !this.config.protect.includes(v.cls) && v.heldUntil <= now)
           .sort((a, b) => order(a.cls) - order(b.cls) || decayed(b.rate, b.at, now) - decayed(a.rate, a.at, now))[0];
-        if (victim) { victim.lane = "fallback"; this.moves.toFallback++; } else lane = "fallback";
+        if (victim) this.moveOut(victim); else lane = "fallback";
       }
-      s = { cls, lane, rate: 0, at: now, heldUntil: 0 };
+      s = { cls, lane, rate: 0, at: now, heldUntil: 0, sentToFallback: false };
       this.sessions.set(sessionId, s);
     }
     // A session keeps its first class: a subagent's haiku call rides with its parent.
+    if (s.lane === "fallback") s.sentToFallback = true;
     return s.lane === "fallback";
   }
 
@@ -362,10 +371,10 @@ export class SpillPlanner {
     if (!sessionId) { add(this.anon[servedBy]); return; }
     let s = this.sessions.get(sessionId);
     if (!s) {
-      s = { cls: spillClassOf(model), lane: servedBy, rate: 0, at: now, heldUntil: 0 };
+      s = { cls: spillClassOf(model), lane: servedBy, rate: 0, at: now, heldUntil: 0, sentToFallback: false };
       this.sessions.set(sessionId, s);
     }
-    if (s.lane === "fallback" && servedBy === "claude" && this.config.enforce) {
+    if (s.lane === "fallback" && servedBy === "claude" && s.sentToFallback && this.config.enforce) {
       s.lane = "claude";
       s.heldUntil = now + HOLD_MS;
     }
