@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
+import { readRepoText } from "./helpers/repo-text.js";
 import { QuotaHistory, strandedSeats, STRANDED_WEEK_LEFT, type QuotaFile } from "../proxy/quota-history.js";
 import { balanceView, OUTCOMES_DAYS } from "../proxy/balance-view.js";
 import { emptyPlacementCounts } from "../proxy/seat-metrics.js";
@@ -234,7 +235,7 @@ describe("health balance", () => {
     expect(src).toMatch(/quotaHistory\.noteElapsedResets\(now\)/);
     expect(src).toMatch(/for \(const id of strandedSeats\(seats, cap, now \/ 1000\)\) quotaHistory\.noteStranded\(id, outcomesTickMs \/ 60_000, now\)/);
     expect(src).toMatch(/usable: a\.enabled && a\.healthy && a\.authState !== "needs-relogin"/);
-    const smoke = readFileSync(fileURLToPath(new URL("../../scripts/smoke-remote.sh", import.meta.url)), "utf8");
+    const smoke = readRepoText(new URL("../../scripts/smoke-remote.sh", import.meta.url));
     expect(smoke).toMatch(/x\.outcomes\.strandedMinutes/);
     expect(smoke).toMatch(/\[smoke\] outcomes/);
   });

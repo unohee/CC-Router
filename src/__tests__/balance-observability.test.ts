@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { fileURLToPath } from "node:url";
+import { readRepoText } from "./helpers/repo-text.js";
 import { SessionRouter, type SessionTarget, type TargetMetrics } from "../proxy/session-router.js";
 import { balanceView } from "../proxy/balance-view.js";
 import { paceRatio, WEEK_SEC, FIVE_HOUR_SEC } from "../proxy/weekly-pace.js";
@@ -209,7 +209,7 @@ describe("the terminal dashboard", () => {
 
 describe("the smoke check", () => {
   it("fails when live health has no balance block, and prints the placement summary", () => {
-    const src = readFileSync(fileURLToPath(new URL("../../scripts/smoke-remote.sh", import.meta.url)), "utf8");
+    const src = readRepoText(new URL("../../scripts/smoke-remote.sh", import.meta.url));
     expect(src).toMatch(/health has no balance block/);
     expect(src).toMatch(/\[smoke\] balance:/);
   });
@@ -389,8 +389,8 @@ describe("extractRateLimits", () => {
 });
 
 describe("the documentation", () => {
-  const readme = readFileSync(fileURLToPath(new URL("../../README.md", import.meta.url)), "utf8");
-  const trouble = readFileSync(fileURLToPath(new URL("../../docs/troubleshooting.md", import.meta.url)), "utf8");
+  const readme = readRepoText(new URL("../../README.md", import.meta.url));
+  const trouble = readRepoText(new URL("../../docs/troubleshooting.md", import.meta.url));
 
   it("states what slack means under the balance rules, that migrateAhead is legacy-only, and the measured seat size with its error band", () => {
     expect(readme).toMatch(/under the balance rules `slack` is the tolerance on the \*\*ratio\*\*/);

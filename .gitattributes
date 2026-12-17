@@ -1,0 +1,36 @@
+# Line endings are LF in the repository and in every checkout, on every platform.
+#
+# Without this, `core.autocrlf=true` (the Git for Windows default) rewrites every
+# text file to CRLF on checkout, and a test that reads a repo file and matches a
+# regex across a sentence stops matching at the stray `\r`. Measured 2026-12-18 on
+# the default branch: `git -c core.autocrlf=true clone` then
+# `npx vitest run src/__tests__/balance-observability.test.ts` failed 1 of 14,
+# and the Windows CI job fails the same way.
+#
+# `eol=lf` is set on `*` rather than left to `text=auto` so a checkout cannot
+# choose CRLF even with `core.autocrlf=true`, `core.eol=crlf`, or a Windows
+# `core.autocrlf=input` in between. Files that must keep their bytes (images,
+# fonts, archives) are marked `-text`; a fixture that deliberately carries CRLF
+# takes the same marker.
+* text=auto eol=lf
+
+# Binary: never normalised, never diffed as text.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.otf binary
+*.pdf binary
+*.zip binary
+*.gz binary
+*.br binary
+
+# Shell scripts stay LF even where a Windows checkout would otherwise rewrite
+# them: they run under bash on the router host, and `\r` at the end of a line
+# makes bash fail on `set -euo pipefail`.
+*.sh text eol=lf
