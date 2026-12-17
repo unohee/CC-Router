@@ -10,7 +10,7 @@ import {
   QuotaHistory, QUOTA_HISTORY_DEFAULT_DAYS, parseQuotaDays, quotaHistoryView, sanitizeAccountId, type QuotaFile,
 } from "../proxy/quota-history.js";
 import { createUsageFlusher, readUsageFile, writeUsageFile } from "../config/usage-store.js";
-import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 // Per-account quota readings over time, for the supply model: at most one per
@@ -223,7 +223,7 @@ async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) signalStop(child);
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },

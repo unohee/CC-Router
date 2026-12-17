@@ -122,3 +122,24 @@ export function stopSignal(platform: NodeJS.Platform = process.platform): NodeJS
 export function signalStop(child: ChildProcess, platform: NodeJS.Platform = process.platform): void {
   child.kill(stopSignal(platform));
 }
+
+/**
+ * Ask a router child to drain and exit, the way `cc-router stop` does it: over HTTP,
+ * which is the only path Windows has. Falls back to the signal when the port does not
+ * answer, so a router wedged before it started serving is still stopped.
+ *
+ * Returns once the stop was asked for (202), not once the process has exited; the
+ * caller waits for `exit` itself, as it does after a signal.
+ */
+export async function requestStop(child: ChildProcess, base: string, secret = ""): Promise<void> {
+  if (child.exitCode !== null) return;
+  try {
+    const res = await fetch(`${base}/cc-router/stop`, {
+      method: "POST",
+      headers: secret ? { authorization: `Bearer ${secret}` } : {},
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (res.ok) return;
+  } catch { /* the port is gone: fall through to the signal */ }
+  signalStop(child);
+}

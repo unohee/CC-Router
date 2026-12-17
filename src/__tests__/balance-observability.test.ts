@@ -15,7 +15,7 @@ import type { Account } from "../proxy/types.js";
 import { accountLine } from "../ui/status-frame.js";
 import { computeSeverity, windowReading } from "../proxy/severity.js";
 import { extractRateLimits } from "../proxy/rate-limit-headers.js";
-import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // The balance block of health, and the two dashboards that read it. Its
 // figures must be the ones placement ranks by: the explanation comes from the
@@ -280,7 +280,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) signalStop(child);
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },
