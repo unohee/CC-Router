@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ContinuityLedger, claudeCliVersion, loadVerifiedClients } from "../proxy/continuity-ledger.js";
 import { FakeUpstream, listen, startRouter, type RouterRun } from "./helpers/continuity-harness.js";
+import { readRepoText } from "./helpers/repo-text.js";
 import { ROUTER_BOOT_MS } from "./helpers/router-process.js";
 
 // The continuity guarantee holds for the Claude Code versions the real-client
@@ -22,6 +23,40 @@ describe("reading the version from a user agent", () => {
     for (const ua of [undefined, "", "curl/8.4.0", "omp/1.0", "claude-cli/latest", "claude-cli/2.1.327evil", "xclaude-cli/2.1.3"]) {
       expect(claudeCliVersion(ua)).toBeNull();
     }
+  });
+});
+
+describe("the conformance report", () => {
+  // Two artifacts describe one fact: the list the router enforces
+  // (verified-clients.json) and the report the operator reads
+  // (client-conformance.md). The suite writes both in one pass, but nothing
+  // asserted they still agree -- a hand edit, a half-finished regeneration, or
+  // a doc committed without its JSON would leave the report claiming a "last
+  // run" the router does not treat as verified. Nothing else in the repo reads
+  // these strings, so no other test can catch it.
+  const report = () => readRepoText(new URL("../../docs/continuity/client-conformance.md", import.meta.url));
+
+  it("names a last run that the verified list contains", () => {
+    const lastRun = /^## Last run: Claude Code (\d+\.\d+\.\d+)$/m.exec(report());
+    expect(lastRun, "client-conformance.md has no '## Last run: Claude Code X.Y.Z' line").not.toBeNull();
+    const verified = new Set(loadVerifiedClients(join("src", "continuity", "verified-clients.json")));
+    expect(verified.has(lastRun![1]!), `the report's last run ${lastRun![1]} is not in verified-clients.json`).toBe(true);
+    // And it is the newest: the suite rewrites both files on every real run, so a
+    // report whose last run is not the newest describes a run that has been
+    // superseded -- the stale-evidence state the Goal calls not-current. The file
+    // is stored ascending, so sort by the same numeric rule the checker uses.
+    const newest = (JSON.parse(readFileSync(join("src", "continuity", "verified-clients.json"), "utf8")) as
+      { verified: { version: string }[] }).verified
+      .map(v => v.version)
+      .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))[0]!;
+    expect(lastRun![1]).toBe(newest);
+  });
+
+  it("lists exactly the versions, in the order, that the verified list holds", () => {
+    const listed = [...report().matchAll(/^- (\d+\.\d+\.\d+) \(13 cases, first verified \d{4}-\d{2}-\d{2}\)$/gm)]
+      .map(m => m[1]!);
+    // Newest first, the order the file is written in and the order the checker reads.
+    expect(listed).toEqual([...loadVerifiedClients(join("src", "continuity", "verified-clients.json"))]);
   });
 });
 
