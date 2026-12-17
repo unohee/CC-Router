@@ -1,12 +1,5 @@
-// Exits nonzero while any Claude Code version the live router served is missing
-// from src/continuity/verified-clients.json.
-//
-// The real-client conformance suite verifies one client version at a time, and
-// the router's health reports which versions sent traffic in the last day
-// (continuity.clients.unverified). A version there that the file does not list
-// has never been through the "never cut" suite: it is the one signal that a
-// client upgrade may have broken the guarantee, and it used to be a line
-// smoke-remote.sh printed and nobody acted on.
+// Exits nonzero while any Claude Code version the live router served is newer than
+// the newest one in src/continuity/verified-clients.json.
 //
 //   node scripts/check-client-conformance.mjs               the live router, from $DEPLOY_HEALTH_URL
 //   node scripts/check-client-conformance.mjs --offline     the file alone, no network
@@ -76,12 +69,10 @@ async function main(argv, { log = console.log, error = console.error } = {}) {
   }
   const served = health?.continuity?.clients?.unverified;
   const listed = Array.isArray(served) ? served.filter(v => typeof v === "string") : [];
-  // Only a version NEWER than the newest verified one can surprise the operator:
-  // verification is forward-looking. The router's own list is computed by the build
-  // it is running, so it also names versions this file has verified since that build
-  // shipped, and versions older than the newest verified one are ones the operator has
-  // already upgraded past. Both would make this check fail for reasons that no
-  // verification run could ever clear.
+  // The router computes its list from the build it is running, so it keeps naming
+  // versions verified after that build shipped, and versions older than the newest
+  // verified one. Neither can be cleared by a verification run, so only a version
+  // newer than the newest verified one fails this check.
   const newest = verified[0];
   const unverified = listed.filter(v => newerThan(v, newest));
   if (unverified.length === 0) {

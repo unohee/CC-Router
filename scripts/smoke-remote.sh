@@ -132,9 +132,6 @@ printf '[smoke] continuity: last handoff %s; client-visible failures %s in the l
 printf '[smoke] balance: %s rules, %s seats (%s measured), next session goes to %s; today %s placed, %s moved\n' \
   "$bal_rules" "$bal_seats" "$bal_sized" "$bal_first" "$bal_placed" "$bal_moves"
 printf '[smoke] outcomes (last %s): %s\n' "${outcomes_line%% *}" "${outcomes_line#* }"
-# The real-client conformance suite verifies one version at a time. A version NEWER
-# than the newest verified one has never been through it, and "never cut" is not
-# proven for it; a command decides that, not this line (scripts/check-client-conformance.mjs).
 if ! node "$repo/scripts/check-client-conformance.mjs" "$base"; then
   printf '[smoke] warning: a Claude Code version newer than the verified one sent traffic; see above\n'
 fi
