@@ -133,6 +133,7 @@ export function signalStop(child: ChildProcess, platform: NodeJS.Platform = proc
  */
 export async function requestStop(child: ChildProcess, base: string, secret = ""): Promise<void> {
   if (child.exitCode !== null) return;
+  let refused: string | null = null;
   try {
     const res = await fetch(`${base}/cc-router/stop`, {
       method: "POST",
@@ -140,6 +141,11 @@ export async function requestStop(child: ChildProcess, base: string, secret = ""
       signal: AbortSignal.timeout(2_000),
     });
     if (res.ok) return;
+    refused = `HTTP ${res.status}`;
   } catch { /* the port is gone: fall through to the signal */ }
+  // A refused stop is silent on Windows: the signal fallback ends the process without
+  // draining, so the test goes on to fail on what the stop should have saved. Say which
+  // one happened, so the cause is in the output rather than in the next assertion.
+  if (refused) process.stderr.write(`requestStop: ${base}/cc-router/stop answered ${refused}\n`);
   signalStop(child);
 }

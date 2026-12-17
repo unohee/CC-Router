@@ -236,7 +236,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`, SECRET);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },
