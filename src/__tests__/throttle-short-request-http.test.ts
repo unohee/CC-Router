@@ -39,7 +39,9 @@ it("lets a short request skip the throttle wait and logs every wait", async () =
     expiresAt: Date.now() + 86400000, scopes: [], enabled: true,
   }]));
   writeFileSync(join(dir, "config.json"), JSON.stringify({
-    throttle: { enabled: true, perAccountMaxInFlight: 1, minIntervalMs: 0, maxWaitMs: 1500 },
+    // slotWaitMs is set explicitly so the ordinary request below has a slot
+    // budget long enough to observe; the shipped default is 1 s.
+    throttle: { enabled: true, perAccountMaxInFlight: 1, minIntervalMs: 0, maxWaitMs: 1500, slotWaitMs: 1500 },
   }));
   const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
     `import {startServer} from './src/proxy/server.ts'; await startServer({port:${port},litellmUrl:'http://127.0.0.1:${upstreamPort}'});`], {

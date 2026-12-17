@@ -805,7 +805,8 @@ Config keys (all under `throttle` in `config.json`):
 | `perAccountMaxInFlight` | `4` | Concurrent requests allowed per account; `0` disables the gate. |
 | `startUtil` | `0.75` | Below this utilization, no restriction. |
 | `hardUtil` | `0.95` | At/above this, concurrency 1 and maximum spacing. |
-| `maxWaitMs` | `20000` | Hard cap on any single wait before the request proceeds anyway. |
+| `maxWaitMs` | `20000` | Hard cap on any single pacing wait before the request proceeds anyway. |
+| `slotWaitMs` | `1000` | How long a request already next in line polls for a concurrency slot. Deliberately short: an expired slot poll sends the request anyway, so it buys nothing and costs its whole length. |
 | `pollMaxDelayMs` | `250` | Sleep slice while waiting for a free slot. |
 | `minIntervalMs` | `0` | Minimum spacing between sends to one account; `0` disables pacing. |
 | `logSaturation` | `true` | Log once when every enabled+healthy account is saturated, and once on recovery. |
@@ -815,16 +816,20 @@ Utilization is read as the worse of the account's two windows (`max(fiveHourUtil
 Behavior guarantees:
 
 - **A request is never rejected by the throttle.** If a wait expires, the request proceeds anyway (fail-open) — the client always has a working account.
+- **No wait is taken that cannot end in a slot.** Because an expired slot poll fails open, waiting on a queue this request cannot reach sends it at the same moment a no-wait would, only later. So a request that is not next in line is sent at once, and one that is gets a short poll budget (`slotWaitMs`). Measured 2026-12-17 on the live pool: of 17,413 slot waits, 15,951 (91.6%) expired without ever landing a slot — 86 hours of client latency that changed no send.
 - **No 429 is ever synthesized** toward the client, and the router's own cooldown is untouched. Caps and pacing are orthogonal layers.
 - **Session affinity is untouched**, so a session is never moved (and never pays a prompt-cache rewrite) because of pacing.
 - **Short requests skip the wait.** A request that is non-streaming, declares no tools and asks for at most 4096 output tokens — the shape of a plugin's `$.model.classify` / `$.model.complete` call — is admitted at once instead of queueing behind its session's long streams. It still counts toward the account's in-flight total.
 
-Every admission the throttle actually delays is logged, as is every short request that skipped a wait it would otherwise have taken:
+Every admission the throttle actually delays is logged, as is every short request that skipped a wait it would otherwise have taken, and every normal request sent at once because no slot could reach it:
 
 ```
 [2026-11-03 10:31:02Z] ⏳ throttle wait max-1 waitMs=20000 inFlight=4/4 util=81% short=no
 [2026-11-03 10:31:05Z] ⏳ throttle bypass max-1 waitMs=0 inFlight=4/4 util=81% short=yes
+[2026-12-17 14:18:39Z] ⏳ throttle skip max-1 waitMs=0 inFlight=19/2 util=88% short=no
 ```
+
+`skip` lines are not counted as waits in the usage history: the request was sent at once, so there was no delay to report.
 
 Disable it:
 

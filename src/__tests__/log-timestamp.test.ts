@@ -113,7 +113,7 @@ describe("installLogStamps", () => {
         accountId: "lyra", bare: true, cooldownSeconds: 8, streak: 1, retryAfter: undefined,
         limitStatus: "none", claim: "none", userAgent: "claude-cli/2.1", sessionId: undefined, model: "claude-opus-5-5",
       });
-      logThrottleWait({ accountId: "vega", waitedMs: 2251, inFlight: 4, limit: 4, util: 0.73, short: false, bypassed: false });
+      logThrottleWait({ accountId: "vega", waitedMs: 2251, inFlight: 4, limit: 4, util: 0.73, short: false, bypassed: false, skipped: false });
     } finally {
       restore();
       console.log = original;

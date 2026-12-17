@@ -254,6 +254,9 @@ export interface ThrottleWaitLine {
   short: boolean;
   /** A short request that skipped a wait a normal request would have taken. */
   bypassed: boolean;
+  /** The concurrency wait was skipped: the request was too deep in the queue
+   *  for a slot to reach it (throttle.ts `nextInLine`). */
+  skipped: boolean;
 }
 
 /**
@@ -261,12 +264,19 @@ export interface ThrottleWaitLine {
  * that skipped a delay it would otherwise have taken, which is the only sign
  * the fast lane fires. Without it a throttle wait is invisible: the request just
  * arrives late, and a ~20 s cluster in a client's latency reads as model time.
+ *
+ * The third and fourth words tell the three outcomes apart:
+ *   `throttle wait`    a normal request was held, and the hold shortened the queue
+ *   `throttle bypass` a short request skipped a hold a normal one would have taken
+ *   `throttle skip`   a normal request was sent at once: no slot could have
+ *                     reached it, so waiting would only have delayed it
  */
 export function formatThrottleWait(w: ThrottleWaitLine): string {
   const limit = Number.isFinite(w.limit) ? String(w.limit) : "off";
   const util = Number.isFinite(w.util) ? `${Math.round(w.util * 100)}%` : "-";
+  const kind = w.bypassed ? "bypass" : w.skipped ? "skip" : "wait";
   return [
-    `throttle ${w.bypassed ? "bypass" : "wait"} ${w.accountId}`,
+    `throttle ${kind} ${w.accountId}`,
     `waitMs=${Math.round(w.waitedMs)}`,
     `inFlight=${w.inFlight}/${limit}`,
     `util=${util}`,
