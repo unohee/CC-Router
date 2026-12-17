@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { TokenPool, NoAvailableAccountError } from "../proxy/token-pool.js";
 import { ACCOUNT_USER_DEFAULTS, DEFAULT_RATE_LIMITS, type Account } from "../proxy/types.js";
-import { ROUTER_BOOT_MS, routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
+import { ROUTER_BOOT_MS, routerPort, waitFor, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // A seat whose refresh token the server refused (invalid_grant) is dead in a few
 // hours at most. While another seat can serve it takes no work and its sessions
@@ -170,7 +170,7 @@ async function withRouter(
   } catch (err) {
     throw new Error(`${(err as Error).message}\n--- router output ---\n${logs.slice(-4000)}`);
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 3000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => anthropic.close(() => r()));

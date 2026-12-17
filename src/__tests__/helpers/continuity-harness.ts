@@ -149,6 +149,8 @@ export interface RouterRun {
   base: string;
   dir: string;
   logs: () => string;
+  /** The supervisor's own loopback address (`POST /reload`, `/stop`); supervised only. */
+  controlBase?: string;
   health: () => Promise<Health>;
   /** Waits for the process to exit; resolves its exit code. */
   exited: () => Promise<number | null>;
@@ -185,11 +187,13 @@ export async function startRouter(opts: RouterOpts): Promise<RouterRun> {
   }))));
   writeFileSync(join(dir, "config.json"), JSON.stringify(opts.config ?? {}));
   const port = opts.port ?? await freePort();
+  const controlPort = opts.mode === "supervised" ? await freePort() : null;
   const upstream = `http://127.0.0.1:${opts.upstreamPort}`;
   const args = opts.mode === "standalone"
     ? ["--import", "tsx", "--input-type=module", "-e",
       `import {startServer} from './src/proxy/server.ts'; await startServer({port:${port}, litellmUrl:'${upstream}'});`]
-    : ["--import", "tsx", join(dir, "release", "cli", "index.ts"), "supervise", "--port", String(port), `--litellm=${upstream}`];
+    : ["--import", "tsx", join(dir, "release", "cli", "index.ts"), "supervise", "--port", String(port), `--litellm=${upstream}`,
+      ...(controlPort ? ["--control-port", String(controlPort)] : [])];
   // Like a host's `current` symlink: workers start from whatever it points at
   // when they are forked, so a test can swap in a broken release.
   if (opts.mode === "supervised") symlinkSync(resolve("src"), join(dir, "release"));
@@ -224,6 +228,7 @@ export async function startRouter(opts: RouterOpts): Promise<RouterRun> {
   }
   return {
     child, base, dir, logs: () => logs, health,
+    ...(controlPort ? { controlBase: `http://127.0.0.1:${controlPort}` } : {}),
     exited: () => exitPromise,
     stop: async () => {
       try { process.kill(-child.pid!, "SIGKILL"); } catch { /* already gone */ }
