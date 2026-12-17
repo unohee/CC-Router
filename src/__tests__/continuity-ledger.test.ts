@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { CONTINUITY_CAUSES, CONTINUITY_RETENTION_MS, ContinuityLedger, MAX_HANDOFFS, causeOfStatus } from "../proxy/continuity-ledger.js";
 import type { HandoffReport } from "../daemon/handoff-protocol.js";
 import { FakeUpstream, listen, readStream, sendMessage, sseEvents, startRouter, type RouterRun } from "./helpers/continuity-harness.js";
-import { waitFor, signalStop } from "./helpers/router-process.js";
+import { requestReloadNow, requestStop, signalStop, waitFor } from "./helpers/router-process.js";
 
 // The ledger is the evidence for "a session is never cut": what clients saw go
 // wrong, by cause, over the last hour and day, and every handoff with what it
@@ -164,7 +164,7 @@ describe("a real router keeps the ledger", { timeout: 90_000 }, () => {
     expect(before.workerCrashes).toBeNull();
 
     // A stop saves the ledger; the next router starts from it.
-    signalStop(r.child);
+    await requestStop(r.child, r.base);
     expect(await r.exited()).toBe(0);
     expect(existsSync(join(r.dir, "continuity.json"))).toBe(true);
     const saved = JSON.parse(readFileSync(join(r.dir, "continuity.json"), "utf8")) as { version: number };
@@ -186,7 +186,7 @@ describe("a real router keeps the ledger", { timeout: 90_000 }, () => {
     await waitFor(async () => (await r.health()).supervisor?.generation === 1, "the first worker");
     expect((await ledger(r)).workerCrashes).toBe(0);
     const res = await sendMessage(r.base, { stream: true, session: "h" });
-    const streamed = readStream(res, () => { process.kill(r.child.pid!, "SIGHUP"); });
+    const streamed = readStream(res, () => { requestReloadNow(r.child, r.base); });
     expect((await streamed).broken).toBe(false);
     await waitFor(async () => (await ledger(r)).handoffs.lastDay === 1, "the handoff to reach the ledger", 30_000);
     const c = await ledger(r);

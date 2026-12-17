@@ -13,7 +13,7 @@ import { emptyPlacementCounts } from "../proxy/seat-metrics.js";
 import { HOUR_MS, DAY_MS } from "../proxy/usage-history.js";
 import { WEEK_SEC } from "../proxy/weekly-pace.js";
 import type { Account } from "../proxy/types.js";
-import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // Outcomes: whether placement worked, per seat, kept in the hourly quota store.
 // What placement sees right now is in health.balance already; these say what
@@ -310,7 +310,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) signalStop(child);
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`, SECRET);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 15_000))]);
       if (child.exitCode !== null) return true;
       child.kill("SIGKILL");

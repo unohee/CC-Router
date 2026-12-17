@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, readFileSync, existsSync, rmSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { requestStop, routerPort, signalStop, waitForListening } from "./helpers/router-process.js";
 
 // A re-login replaces a seat's credentials in place. DELETE+POST would drop the
 // seat's caps and session pins and leave a gap with no such seat; PUT must not.
@@ -71,7 +71,7 @@ it("replaces tokens in place, keeps the seat's caps, and records its endpoint", 
     const after = JSON.parse(readFileSync(join(dir, "accounts.json"), "utf-8")) as Array<{ id: string; accessToken: string }>;
     expect(after.find(a => a.id === "alpha")?.accessToken).toBe("new-access-alpha");
   } finally {
-    signalStop(child);
+    await requestStop(child, base, "s3cret");
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
   }

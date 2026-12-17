@@ -18,7 +18,8 @@ export function registerSupervise(program: Command): void {
     .option("--port <port>", "Port to listen on", String(PROXY_PORT))
     .option("--litellm [url]", "Forward to LiteLLM instead of Anthropic directly")
     .option("--accounts <path>", "Path to accounts.json", ACCOUNTS_PATH)
-    .action(async (opts: { port: string; litellm?: string | boolean; accounts: string }) => {
+    .option("--control-port <port>", "Loopback port for POST /reload and /stop on the supervisor (Windows has no SIGHUP)")
+    .action(async (opts: { port: string; litellm?: string | boolean; accounts: string; controlPort?: string }) => {
       const { installLogStamps } = await import("../proxy/log-stamp.js");
       installLogStamps();
       const args = ["start", "--foreground", "--port", opts.port];
@@ -36,6 +37,7 @@ export function registerSupervise(program: Command): void {
         exec: process.argv[1]!,
         args,
         drainLimitMs: resolveDrainLimitMs(readConfig().drain?.limitSeconds),
+        ...(opts.controlPort ? { controlPort: Number(opts.controlPort) } : {}),
       });
     });
 }

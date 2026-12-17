@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { MAX_READING_AGE_MS, restoreAccountState, snapshotAccountState, type AccountStateFile } from "../config/account-state.js";
 import { DEFAULT_RATE_LIMITS, type Account } from "../proxy/types.js";
-import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 // Cooldowns and the last rate-limit reading survive a restart (atomic, 0600,
@@ -125,7 +125,7 @@ async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child, logs: () => logs,
     stop: async () => {
-      if (child.exitCode === null) signalStop(child);
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },

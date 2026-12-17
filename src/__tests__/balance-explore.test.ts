@@ -14,7 +14,7 @@ import { regressions, score, type ScenarioScore } from "./balance/score.js";
 import { regressions2, score2, type RunMetrics2, type ScenarioScore2 } from "./balance/score-2.js";
 import { poolOutcomes, regressions3, score3, type ScenarioScore3 } from "./balance/score-3.js";
 import { simulate, type SimResult } from "./balance/sim.js";
-import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // A seat with no weekly reading competes for sessions instead of being shut
 // out. Since run 2 (paceTier) a seat whose weekly ratio was null (never read,
@@ -249,7 +249,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) signalStop(child);
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`, SECRET);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 15_000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },

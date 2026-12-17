@@ -3,7 +3,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import {
   FakeOAuth, isCompleteStream, listen, readStream, sendMessage, sseEvents, startRouter, type RouterRun,
 } from "./helpers/continuity-harness.js";
-import { waitFor, signalStop } from "./helpers/router-process.js";
+import { requestReloadNow, requestStop, signalStop, waitFor } from "./helpers/router-process.js";
 
 // The continuity guarantee, end to end: while another seat has quota, every
 // client request either completes or ends in a form Claude Code retries
@@ -250,7 +250,7 @@ describe("never cut while another seat has quota", { timeout: 120_000 }, () => {
     // Streams in flight across a reload.
     const inFlight = Array.from({ length: 4 }, (_, i) => outcomeOf(r.base, { stream: true, session: `reload-${i}` }));
     await waitFor(() => up!.hits.length >= 4, "the streams to start");
-    process.kill(r.child.pid!, "SIGHUP");
+    requestReloadNow(r.child, r.base);
     await waitFor(async () => (await r.health()).supervisor?.generation === 2, "the new worker", 30_000);
     // New work meanwhile, on the new worker.
     const during = burst(r, 4, "during");
@@ -263,7 +263,7 @@ describe("never cut while another seat has quota", { timeout: 120_000 }, () => {
     const stopping = Array.from({ length: 3 }, (_, i) => outcomeOf(r.base, { stream: true, session: `stop-${i}` }));
     const before = up!.hits.length;
     await waitFor(() => up!.hits.length >= before + 3, "the streams to start");
-    signalStop(r.child);
+    await requestStop(r.child, r.base);
     expect(await Promise.all(stopping)).toEqual(["ok", "ok", "ok"]);
     expect(await r.exited()).toBe(0);
   });

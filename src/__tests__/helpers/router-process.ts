@@ -122,3 +122,60 @@ export function stopSignal(platform: NodeJS.Platform = process.platform): NodeJS
 export function signalStop(child: ChildProcess, platform: NodeJS.Platform = process.platform): void {
   child.kill(stopSignal(platform));
 }
+
+/**
+ * Ask a router child to drain and exit, the way `cc-router stop` does it: over HTTP,
+ * which is the only path Windows has. Falls back to the signal when the port does not
+ * answer, so a router wedged before it started serving is still stopped.
+ *
+ * Returns once the stop was asked for (202), not once the process has exited; the
+ * caller waits for `exit` itself, as it does after a signal.
+ */
+export async function requestStop(child: ChildProcess, base: string, secret = ""): Promise<void> {
+  if (child.exitCode !== null) return;
+  let refused: string | null = null;
+  try {
+    const res = await fetch(`${base}/cc-router/stop`, {
+      method: "POST",
+      headers: secret ? { authorization: `Bearer ${secret}` } : {},
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (res.ok) return;
+    refused = `HTTP ${res.status}`;
+  } catch { /* the port is gone: fall through to the signal */ }
+  // A refused stop is silent on Windows: the signal fallback ends the process without
+  // draining, so the test goes on to fail on what the stop should have saved. Say which
+  // one happened, so the cause is in the output rather than in the next assertion.
+  if (refused) process.stderr.write(`requestStop: ${base}/cc-router/stop answered ${refused}\n`);
+  signalStop(child);
+}
+
+/** `requestStop` for a synchronous callback; the request is sent, not awaited. */
+export function requestStopNow(child: ChildProcess, base: string, secret = ""): void {
+  void requestStop(child, base, secret);
+}
+
+/** Ask a supervised router to hand over; SIGHUP reaches a process only on POSIX. */
+export function requestReloadNow(child: ChildProcess, base: string, secret = ""): void {
+  void (async () => {
+    if (child.exitCode !== null) return;
+    try {
+      const res = await fetch(`${base}/cc-router/reload`, {
+        method: "POST",
+        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (res.ok) return;
+      process.stderr.write(`requestReloadNow: ${base}/cc-router/reload answered HTTP ${res.status}\n`);
+    } catch (e) {
+      process.stderr.write(`requestReloadNow: ${base}/cc-router/reload failed: ${(e as Error).message}\n`);
+    }
+    if (process.platform !== "win32") process.kill(child.pid!, "SIGHUP");
+  })();
+}
+
+/** POST to the supervisor's control port (`reload` or `stop`); sent, not awaited. */
+export function requestControl(controlBase: string | undefined, action: "reload" | "stop"): void {
+  if (!controlBase) throw new Error("this router has no control port: start it supervised");
+  void fetch(`${controlBase}/${action}`, { method: "POST", signal: AbortSignal.timeout(2_000) }).catch(() => {});
+}

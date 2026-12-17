@@ -10,7 +10,7 @@ import { ACCOUNT_USER_DEFAULTS, DEFAULT_RATE_LIMITS, type Account } from "../pro
 import {
   FakeOAuth, FakeUpstream, isCompleteStream, listen, readStream, sendMessage, startRouter, type RouterRun,
 } from "./helpers/continuity-harness.js";
-import { waitFor } from "./helpers/router-process.js";
+import { requestControl, waitFor } from "./helpers/router-process.js";
 
 // A reload must drop nothing: the supervisor keeps the socket, the new worker
 // takes new requests, the old one finishes its streams. And only one of them
@@ -96,7 +96,7 @@ describe("reload under the supervisor", { timeout: 90_000 }, () => {
 
     const res = await sendMessage(r.base, { stream: true, session: "long" });
     expect(res.status).toBe(200);
-    const streamed = readStream(res, () => { process.kill(r.child.pid!, "SIGHUP"); });
+    const streamed = readStream(res, () => { requestControl(r.controlBase, "reload"); });
 
     await waitFor(async () => (await r.health()).supervisor?.generation === 2, "the new worker", 30_000);
     const after = await r.health();
@@ -171,7 +171,7 @@ describe("reload under the supervisor", { timeout: 90_000 }, () => {
     mkdirSync(join(r.dir, "broken"));
     unlinkSync(join(r.dir, "release"));
     symlinkSync(join(r.dir, "broken"), join(r.dir, "release"));
-    process.kill(r.child.pid!, "SIGHUP");
+    requestControl(r.controlBase, "reload");
     await waitFor(async () => (await r.health()).supervisor?.failedReloads === 1, "the reload to be abandoned", 60_000);
     const h = await r.health();
     expect(h.worker.pid).toBe(first.worker.pid);

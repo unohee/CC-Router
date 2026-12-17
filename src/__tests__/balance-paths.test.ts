@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { SessionRouter, type SessionTarget, type TargetMetrics } from "../proxy/session-router.js";
 import { createSeats, type SeatSources } from "../proxy/seat-metrics.js";
 import type { Account } from "../proxy/types.js";
-import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
 
 // The paths around placement that used to have their own idea of a good
 // seat: the failover pick now ranks as a new session would (under the balance
@@ -209,7 +209,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) signalStop(child);
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`, SECRET);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },
