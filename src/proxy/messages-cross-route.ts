@@ -11,6 +11,7 @@ import { encodeSseEvent, parseSseLines } from "../protocol/sse.js";
 import { forwardOpenAICodexResponse } from "../providers/openai/codex-transport.js";
 import { codexCanHold, estimatePromptTokens } from "../providers/openai/context-limits.js";
 import { decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { PRIORITY_HEADER } from "./demand-governor.js";
 import type { OllamaBudgetVerdict } from "../providers/ollama/daily-budget.js";
 import type { OllamaDecision, ResolvedOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import { forwardToOllama } from "../providers/ollama/transport.js";
@@ -96,6 +97,9 @@ export interface OllamaFallbackRouteOptions {
   /** The spill config in force for this request, when it can change at run
    *  time (the demand governor widens it). Absent: `config.spill` as loaded. */
   spill?: () => ResolvedOllamaFallbackConfig["spill"];
+  /** The spill planner put this session on the fallback lane. Asked only for
+   *  /v1/messages, never for count_tokens. */
+  plannedSpill?: (model: string, sessionId: string, body: unknown, priority: unknown) => boolean;
 }
 
 export interface MessagesCrossProviderRouteOptions {
@@ -687,6 +691,7 @@ export function mountMessagesCrossProviderRoute(
     onSkip: ((reason: string) => void) | undefined,
     claudeModel: string,
     estimatedPromptTokens: number | null,
+    request?: { sessionId: string; body: unknown; priority: unknown },
   ): OllamaDecision => {
     const decision = decideOllamaFallback({
       config: fb ? (fb.spill ? { ...fb.config, spill: fb.spill() } : fb.config) : null,
@@ -698,6 +703,9 @@ export function mountMessagesCrossProviderRoute(
       matchedTiers: fb?.matchedTiers,
       ...(fb?.budget ? { budget: fb.budget } : {}),
       ...(fb?.poolTight ? { poolTight: () => fb.poolTight!(claudeModel) } : {}),
+      ...(fb?.plannedSpill && request
+        ? { plannedSpill: () => fb.plannedSpill!(claudeModel, request.sessionId, request.body, request.priority) }
+        : {}),
     });
     // Only a decision taken against a blocked pool is worth surfacing; the
     // everyday "Anthropic can serve" answer would bury it.
@@ -706,7 +714,8 @@ export function mountMessagesCrossProviderRoute(
     }
     return decision;
   };
-  const decideOllama = (m: string, e: number | null) => decideWith(ollama, opts.onOllamaSkip, m, e);
+  const decideOllama = (m: string, e: number | null, r?: { sessionId: string; body: unknown; priority: unknown }) =>
+    decideWith(ollama, opts.onOllamaSkip, m, e, r);
   const decideOpenGateway = (m: string, e: number | null) => decideWith(opengateway, opts.onOpenGatewaySkip, m, e);
 
   // count_tokens is answered locally while requests are going to Ollama:
@@ -1082,8 +1091,10 @@ export function mountMessagesCrossProviderRoute(
       };
       // Ollama Cloud first (its included monthly credit is the cheaper pool),
       // OpenGateway behind it when Ollama does not answer.
+      const plannedOllama = (m: string, e: number | null) =>
+        decideOllama(m, e, { sessionId, body: req.body, priority: req.headers[PRIORITY_HEADER] });
       const tryOllama = async (): Promise<boolean> =>
-        (await tryFallback(ollama, decideOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"))
+        (await tryFallback(ollama, plannedOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"))
         || (await tryFallback(opengateway, decideOpenGateway, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"));
       if (await tryOllama()) return;
       if (ollama || opengateway) req._ccOllamaFailover = tryOllama;
