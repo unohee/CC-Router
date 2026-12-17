@@ -133,9 +133,11 @@ describe("the running router", () => {
     const home = mkdtempSync(path.join(tmpdir(), "cc-router-stamp-"));
     const accounts = path.join(home, "accounts.json");
     writeFileSync(accounts, "[]");
-    const tsx = path.resolve("node_modules/.bin/tsx");
+    // tsx's own entry point, run by this node: the `.bin` shim is a .cmd on Windows,
+    // and execFile refuses to spawn a batch file without a shell (EINVAL).
+    const tsx = path.resolve("node_modules/tsx/dist/cli.mjs");
     // An empty account list makes the server print its error and exit at once.
-    const run = promisify(execFile)(tsx, ["src/cli/index.ts", "start", "--foreground", "--port", "0", "--accounts", accounts], {
+    const run = promisify(execFile)(process.execPath, [tsx, "src/cli/index.ts", "start", "--foreground", "--port", "0", "--accounts", accounts], {
       env: { ...process.env, HOME: home, FORCE_COLOR: "0", NO_COLOR: "1" },
       timeout: 30_000,
     });

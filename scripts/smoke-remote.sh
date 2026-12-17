@@ -132,7 +132,6 @@ printf '[smoke] continuity: last handoff %s; client-visible failures %s in the l
 printf '[smoke] balance: %s rules, %s seats (%s measured), next session goes to %s; today %s placed, %s moved\n' \
   "$bal_rules" "$bal_seats" "$bal_sized" "$bal_first" "$bal_placed" "$bal_moves"
 printf '[smoke] outcomes (last %s): %s\n' "${outcomes_line%% *}" "${outcomes_line#* }"
-if test -n "$unverified"; then
-  printf '[smoke] warning: unverified Claude Code version(s) sent traffic in the last day: %s\n' "$unverified"
-  printf '[smoke]          run CC_ROUTER_REAL_CLIENT=1 npx vitest run src/__tests__/client-conformance.real.test.ts with that version installed\n'
+if ! node "$repo/scripts/check-client-conformance.mjs" "$base"; then
+  printf '[smoke] warning: a Claude Code version newer than the verified one sent traffic; see above\n'
 fi

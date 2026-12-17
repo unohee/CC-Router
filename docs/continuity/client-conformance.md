@@ -6,7 +6,7 @@ Each case runs the installed `claude -p` headless, with an isolated config direc
 local fake upstream that injects one fault, and passes only when the client exits 0 with the expected answer.
 No real account or live router is involved.
 
-## Last run: Claude Code 2.1.327
+## Last run: Claude Code 2.1.352
 
 | Case | What the client met | Client's retry | Result |
 |---|---|---|---|
@@ -27,6 +27,14 @@ No real account or live router is involved.
 ## Verified versions
 
 - 2.1.327 (13 cases, first verified 2026-11-18)
+- 2.1.339 (13 cases, first verified 2026-12-17)
+- 2.1.346 (13 cases, first verified 2026-12-17)
+- 2.1.347 (13 cases, first verified 2026-12-17)
+- 2.1.348 (13 cases, first verified 2026-12-17)
+- 2.1.349 (13 cases, first verified 2026-12-17)
+- 2.1.350 (13 cases, first verified 2026-12-17)
+- 2.1.351 (13 cases, first verified 2026-12-17)
+- 2.1.352 (13 cases, first verified 2026-12-17)
 
 A version not listed here has not been through this suite. Health reports the client versions the router serves.
 

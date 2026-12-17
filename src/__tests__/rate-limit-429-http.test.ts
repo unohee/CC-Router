@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // The 429 branch lives inside the proxy's response hook, so it can only be
 // exercised by a real request going through a real server. Nothing here touches
@@ -92,7 +92,7 @@ async function withRouter(script: Reply[], run: (ctx: {
       logs: () => logs,
     });
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => upstream.close(() => r()));
