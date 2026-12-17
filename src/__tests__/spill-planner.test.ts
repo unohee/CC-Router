@@ -138,6 +138,17 @@ describe("SpillPlanner", () => {
     expect(p.shouldSpill("claude-sonnet-5-5", "s")).toBe(false);
   });
 
+  it("a Claude answer already in flight when the session moved does not pull it back", () => {
+    const { p, advance } = planner({ remaining: 500, perHour: 100 });
+    p.update();
+    p.shouldSpill("claude-sonnet-5-5", "s");
+    for (let i = 0; i < 12; i++) { advance(5 * 60_000); p.observe("s", "claude-sonnet-5-5", 200 / 12, "claude"); }
+    p.update();
+    // Moved; the stream it started before finishes on Claude.
+    p.observe("s", "claude-sonnet-5-5", 10, "claude");
+    expect(p.shouldSpill("claude-sonnet-5-5", "s")).toBe(true);
+  });
+
   it("spills nothing while the fallback is not ready", () => {
     const { p } = planner({ remaining: 500, perHour: 100, ready: false });
     p.update();
