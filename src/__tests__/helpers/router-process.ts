@@ -115,6 +115,10 @@ export async function waitFor(check: () => boolean | Promise<boolean>, what: str
  * is the signal Node raises on Windows that a process can be sent, and
  * `stopDaemon` sends it there for the same reason.
  */
-export function signalStop(child: ChildProcess): void {
-  child.kill(process.platform === "win32" ? "SIGBREAK" : "SIGTERM");
+export function stopSignal(platform: NodeJS.Platform = process.platform): NodeJS.Signals {
+  return platform === "win32" ? "SIGBREAK" : "SIGTERM";
+}
+
+export function signalStop(child: ChildProcess, platform: NodeJS.Platform = process.platform): void {
+  child.kill(stopSignal(platform));
 }
