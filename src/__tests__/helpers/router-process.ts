@@ -173,3 +173,9 @@ export function requestReloadNow(child: ChildProcess, base: string, secret = "")
     if (process.platform !== "win32") process.kill(child.pid!, "SIGHUP");
   })();
 }
+
+/** POST to the supervisor's control port (`reload` or `stop`); sent, not awaited. */
+export function requestControl(controlBase: string | undefined, action: "reload" | "stop"): void {
+  if (!controlBase) throw new Error("this router has no control port: start it supervised");
+  void fetch(`${controlBase}/${action}`, { method: "POST", signal: AbortSignal.timeout(2_000) }).catch(() => {});
+}
