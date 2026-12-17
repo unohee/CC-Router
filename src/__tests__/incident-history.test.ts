@@ -8,7 +8,8 @@ import { once } from "node:events";
 import { DAY_MS, HOUR_MS, RETENTION_DAYS, UsageHistory, type UsageFile } from "../proxy/usage-history.js";
 import { readUsageFile, writeUsageFile } from "../config/usage-store.js";
 import { INCIDENT_HOURS, summarizeUsage } from "../proxy/usage-summary.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop, requestStop } from "./helpers/router-process.js";
+import { hasPosixModes, modeOf } from "./helpers/file-mode.js";
 
 // The supply side of the hourly history: when upstream refused or failed, and
 // when the router's own throttle held requests back. These are kept per hour
@@ -95,7 +96,7 @@ describe("incidents on disk", () => {
       h.record({ ts: T0, provider: "anthropic", model: "claude-opus-4-1", input: 5, output: 7, request: true });
       h.recordIncident({ ts: T0, rateLimited: 3, errors: 1, throttleWaits: 2, throttleWaitMs: 900, throttleBypass: 4 });
       expect(writeUsageFile(path, h.toFile())).toEqual({ ok: true });
-      expect(statSync(path).mode & 0o777).toBe(0o600);
+      if (hasPosixModes()) expect(modeOf(path)).toBe(0o600);
       const file = JSON.parse(readFileSync(path, "utf-8")) as UsageFile;
       // Compatible: the version stays 1, so a rolled-back router still reads the tokens.
       expect(file.version).toBe(1);
@@ -235,7 +236,7 @@ async function startRouter(f: Fixture): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) await requestStop(child, `http://127.0.0.1:${port}`, SECRET);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { BYTES_PER_TOKEN } from "../providers/openai/context-limits.js";
-import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // The Ollama fallback spans the cross-provider route, the pool, the /v1 proxy
 // and the health endpoint, so it is exercised through a real server. Both
@@ -210,7 +210,7 @@ async function withRouter(
       base: () => base,
     });
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => anthropic.close(() => r()));

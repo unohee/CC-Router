@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { hasClaudeCodeIdentity } from "../proxy/client-identity.js";
-import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // A bare 429 (no Retry-After, no window named, status still "allowed") for a
 // request without Claude Code identity is upstream refusing that client, not
@@ -105,7 +105,7 @@ async function withRouter(script: Reply[], run: (ctx: Ctx) => Promise<void>): Pr
       seenUserAgents,
     });
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     await new Promise<void>(r => upstream.close(() => r()));

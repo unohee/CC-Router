@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // The page is mounted ahead of the proxy-secret check because a browser
 // navigation cannot carry an Authorization header. That is only safe if nothing
@@ -57,7 +57,7 @@ it("serves the usage page without the secret while everything else still demands
     // ...and opens with the secret, so the 401s above were the check, not a dead route.
     expect((await get("/cc-router/accounts", { headers: { authorization: "Bearer s3cret-for-the-test" } })).status).toBe(200);
   } finally {
-    child.kill("SIGTERM");
+    signalStop(child);
     await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 2000))]);
     if (child.exitCode === null) child.kill("SIGKILL");
     rmSync(dir, { recursive: true, force: true });

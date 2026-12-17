@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
 
 it("isolates Fable 429 across the actual proxy, session routing and health endpoint", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cc-router-model-test-"));
@@ -72,7 +72,7 @@ it("isolates Fable 429 across the actual proxy, session routing and health endpo
     expect(health.accounts[0].modelCooldowns.fable).toBeGreaterThan(Date.now());
   } finally {
     const exited = once(child, "exit");
-    child.kill("SIGTERM");
+    signalStop(child);
     if (child.exitCode === null) await exited;
     await new Promise<void>(r => upstream.close(() => r()));
     rmSync(dir, {recursive: true, force: true});
