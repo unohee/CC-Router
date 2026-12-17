@@ -149,3 +149,35 @@ export async function requestStop(child: ChildProcess, base: string, secret = ""
   if (refused) process.stderr.write(`requestStop: ${base}/cc-router/stop answered ${refused}\n`);
   signalStop(child);
 }
+
+/**
+ * The same stop, for a synchronous callback (a stream reader that has to ask at the
+ * moment it sees the first chunk). The request is sent, not awaited: the caller waits
+ * for `exit` afterwards, as it does after a signal. On Windows the signal it falls back
+ * to cannot drain, so this must reach the endpoint to be a stop at all.
+ */
+export function requestStopNow(child: ChildProcess, base: string, secret = ""): void {
+  void requestStop(child, base, secret);
+}
+
+/**
+ * Ask a supervised router to hand over, the way the tests ask for a stop: over HTTP,
+ * because SIGHUP reaches a process only on POSIX and Windows has no equivalent.
+ */
+export function requestReloadNow(child: ChildProcess, base: string, secret = ""): void {
+  void (async () => {
+    if (child.exitCode !== null) return;
+    try {
+      const res = await fetch(`${base}/cc-router/reload`, {
+        method: "POST",
+        headers: secret ? { authorization: `Bearer ${secret}` } : {},
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (res.ok) return;
+      process.stderr.write(`requestReloadNow: ${base}/cc-router/reload answered HTTP ${res.status}\n`);
+    } catch (e) {
+      process.stderr.write(`requestReloadNow: ${base}/cc-router/reload failed: ${(e as Error).message}\n`);
+    }
+    if (process.platform !== "win32") process.kill(child.pid!, "SIGHUP");
+  })();
+}

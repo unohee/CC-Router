@@ -139,6 +139,10 @@ class Supervisor implements SupervisorHandle {
     cluster.setupPrimary({ exec, args, execArgv: execArgv ?? process.execArgv });
     const w = cluster.fork({ ...env, CC_ROUTER_SUPERVISED: "1" });
     w.on("exit", (code, signal) => this.onExit(w, code, signal));
+    w.on("message", (m: unknown) => {
+      if (isFromWorker(m) && m.cc === "reload") void this.reload("reload requested over http");
+      if (isFromWorker(m) && m.cc === "stop") void this.stop("stop requested over http");
+    });
     return w;
   }
 

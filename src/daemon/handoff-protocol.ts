@@ -51,7 +51,14 @@ export type ToWorker =
 
 export type FromWorker =
   | { cc: "frozen"; servedAtFreeze: number }
-  | { cc: "drained"; finished: number; dropped: number; unsaved: number; drainMs: number };
+  | { cc: "drained"; finished: number; dropped: number; unsaved: number; drainMs: number }
+  // A client asked a worker to reload it (POST /cc-router/reload): Windows has no SIGHUP
+  // to deliver, so the request goes up the one channel both sides already have.
+  | { cc: "reload" }
+  // A stop asked of a worker (POST /cc-router/stop) belongs to the supervisor: it owns
+  // the socket and the other workers, and a worker that left on its own would be
+  // replaced rather than end the process.
+  | { cc: "stop" };
 
 export function isToWorker(m: unknown): m is ToWorker {
   return typeof m === "object" && m !== null && typeof (m as { cc?: unknown }).cc === "string";

@@ -996,11 +996,30 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // Ctrl+Break, so `cc-router stop` had no way to let the router finish what was in
   // flight. Answer first, then drain, so the caller sees its request acknowledged.
   app.post("/cc-router/stop", (_req, res) => {
-    if (draining) { res.status(202).json({ draining: true }); return; }
     res.status(202).json({ draining: true, reason: "stop requested" });
+    // Under the supervisor the decision is the supervisor's: it owns the socket and the
+    // other workers, and a worker that drained on its own would be replaced instead of
+    // ending the process.
+    if (supervised) { send({ cc: "stop" }); return; }
+    if (draining) return;
     setTimeout(() => { void drainAndExit("stop requested over http", true); }, 10).unref();
   });
   app.all("/cc-router/stop", (_req, res) => {
+    res.set("allow", "POST").status(405).json({ error: "method not allowed" });
+  });
+
+  // Reload, for the same reason: SIGHUP reaches a process only on POSIX, so under the
+  // supervisor a client has no way to ask for a handover on Windows. The worker passes
+  // the request to the supervisor, which owns the decision.
+  app.post("/cc-router/reload", (_req, res) => {
+    if (!supervised) {
+      res.status(409).json({ error: "not supervised: a reload needs a supervisor to hand over to" });
+      return;
+    }
+    res.status(202).json({ reload: true });
+    send({ cc: "reload" });
+  });
+  app.all("/cc-router/reload", (_req, res) => {
     res.set("allow", "POST").status(405).json({ error: "method not allowed" });
   });
 
