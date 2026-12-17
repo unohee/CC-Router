@@ -15,7 +15,7 @@ import { CompactAskGuard, expensiveMove } from "./session-migration.js";
 import { SessionContextTracker } from "./session-context-tracker.js";
 import { writeEndpoint, removeEndpoint } from "../config/endpoint.js";
 import { needsRefresh, refreshAccountToken, refreshAfterRejection, saveAccounts, startRefreshLoop } from "./token-refresher.js";
-import { loadAccounts, loadOpenAIAccounts, saveOpenAIAccounts, accountsFileExists, readAccountsFromPath, readConfig, writeConfig, serialize, readSessionAssignments, writeSessionAssignments, getProxyRequestTimeoutMs, getThrottleConfig, getSoftCapUtil, getAllowOverageCredits, getWeeklyPace, getBalanceRules, getCapacityWeights, getGovernorConfig, getFailoverEnabled, migrateLegacyAccountProviders, setProviderAccountsEnabled, setAsideUnloadedAnthropicAccounts } from "../config/manager.js";
+import { loadAccounts, loadOpenAIAccounts, saveOpenAIAccounts, accountsFileExists, readAccountsFromPath, readConfig, writeConfig, serialize, readSessionAssignments, writeSessionAssignments, getProxyRequestTimeoutMs, getThrottleConfig, getSoftCapUtil, getAllowOverageCredits, getWeeklyPace, getBalanceRules, getCapacityWeights, getGovernorConfig, getSpillPlannerConfig, getFailoverEnabled, migrateLegacyAccountProviders, setProviderAccountsEnabled, setAsideUnloadedAnthropicAccounts } from "../config/manager.js";
 import { admissionLimit, createThrottleGate } from "./throttle.js";
 import { isShortRequest } from "./short-request.js";
 import type { ThrottleGate } from "./throttle.js";
@@ -34,7 +34,8 @@ import { ContinuityLedger, causeOfStatus, claudeCliVersion, loadVerifiedClients 
 import { restoreAccountState, snapshotAccountState } from "../config/account-state.js";
 import { quotaHistory, quotaHistoryView, parseQuotaDays, strandedSeats } from "./quota-history.js";
 import { extractRateLimits } from "./rate-limit-headers.js";
-import { computeSupply, costWeighted, type PoolSupply } from "./supply-model.js";
+import { computeSupply, costWeighted, demandProfile, forecastDemand, type DemandProfile, type PoolSupply } from "./supply-model.js";
+import { SpillPlanner, type PlannerSeat } from "./spill-planner.js";
 import { hasClaudeCodeIdentity } from "./client-identity.js";
 import { FailoverCounters, isFailoverStatus, readCapped, reasonOfStatus, relayResponse, type FailoverOutcome, type FailoverState, type StoredRefusal } from "./failover.js";
 import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, governedWeeklyPace } from "./demand-governor.js";
@@ -286,6 +287,9 @@ function providerStatus(accounts: HealthAccountView[]): ProviderOperationalStatu
 // Mutates entry and updates aggregate counters with token usage from Anthropic's
 // response. Called asynchronously after the log entry is already stored,
 // so the dashboard picks up the values on the next poll.
+/** Where Claude spend is reported once a server runs (the spill planner). */
+let onAnthropicSpend: ((sessionId: string, model: string, costWeighted: number) => void) | null = null;
+
 function applyInputUsage(entry: LogEntry, usage: Record<string, number>): void {
   entry.cacheReadTokens = usage["cache_read_input_tokens"] ?? 0;
   entry.cacheCreationTokens = usage["cache_creation_input_tokens"] ?? 0;
@@ -304,16 +308,20 @@ function applyInputUsage(entry: LogEntry, usage: Record<string, number>): void {
     request: true,
   });
   // Per account, for the supply model: the usage store above is pool-wide.
-  quotaHistory.addSpend(entry.accountId, costWeighted({
+  const spend = costWeighted({
     input: entry.inputTokens, cacheRead: entry.cacheReadTokens, cacheCreation: entry.cacheCreationTokens,
-  }));
+  });
+  quotaHistory.addSpend(entry.accountId, spend);
+  onAnthropicSpend?.(entry.sessionId ?? "", entry.model, spend);
 }
 
 function applyOutputUsage(entry: LogEntry, usage: Record<string, number>): void {
   entry.outputTokens = usage["output_tokens"] ?? 0;
   stats.totalOutputTokens += entry.outputTokens;
   usageHistory.record({ ts: entry.ts, provider: "anthropic", model: entry.model, output: entry.outputTokens });
-  quotaHistory.addSpend(entry.accountId, costWeighted({ output: entry.outputTokens }));
+  const spend = costWeighted({ output: entry.outputTokens });
+  quotaHistory.addSpend(entry.accountId, spend);
+  onAnthropicSpend?.(entry.sessionId ?? "", entry.model, spend);
 }
 
 /**
@@ -509,6 +517,58 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       .reduce((n, b) => n + costWeighted(b), 0);
     governor.update({ spentLast24h, forecastNext24h: supply.demand.next24h, budget: supply.budget.today });
   };
+  // The spill planner (spill-planner.ts): ahead of the wall, hold Claude's
+  // spend to what the seats can carry until they refill, and move whole
+  // sessions to Ollama, lowest priority first. Its forecast counts every
+  // provider: demand a fallback served during an outage is still demand.
+  let profileMemo: { at: number; profile: DemandProfile | null } | null = null;
+  const plannerProfile = (now: number): DemandProfile | null => {
+    if (profileMemo && now - profileMemo.at < 60_000) return profileMemo.profile;
+    profileMemo = { at: now, profile: demandProfile(usageHistory.buckets(), usageHistory.since, now) };
+    return profileMemo.profile;
+  };
+  const spillPlanner = new SpillPlanner(getSpillPlannerConfig(), {
+    seats: (): PlannerSeat[] => {
+      const now = Date.now();
+      const supply = supplySnapshot(pool.getAll(), now, seatSizesNow());
+      const sizes = seatSizesNow();
+      return pool.getAll().filter(a => a.enabled && a.healthy).map(a => {
+        const sup = supply.accounts.find(x => x.id === a.id);
+        const perPct = sup?.sevenDay.capacity.tokensPerPercent ?? null;
+        const weekly = sizes?.get(a.id)?.tokensPerWeek ?? (perPct !== null ? perPct * 100 : null);
+        return {
+          id: a.id,
+          remaining: sup?.sevenDay.remaining ?? null,
+          resetAt: a.rateLimits.sevenDayReset > 0 ? a.rateLimits.sevenDayReset * 1000 : null,
+          weekly,
+        };
+      });
+    },
+    forecast: (from, to) => {
+      const profile = plannerProfile(Date.now());
+      return profile ? forecastDemand(profile, from, to) : 0;
+    },
+    fallbackReady: () => {
+      if (!ollamaConfig || !ollamaReadiness(ollamaConfig).ready) return false;
+      if (budgetSnapshot()?.allow === false) return false;
+      const bal = latestBalance();
+      return bal === null || bal.spendableUsd > 0;
+    },
+  });
+  onAnthropicSpend = (sessionId, model, spend) => spillPlanner.observe(sessionId, model, spend, "claude");
+  const spillPlannerTick = (): void => {
+    if (!spillPlanner.config.enabled) return;
+    const before = spillPlanner.snapshot().spilling;
+    spillPlanner.update();
+    const snap = spillPlanner.snapshot();
+    if (snap.spilling !== before) {
+      const msg = snap.spilling
+        ? `spill planner on${snap.enforce ? "" : " (observe only)"} — ${snap.plan?.reason ?? ""}`
+        : "spill planner off — the seats carry the forecast";
+      console.log(chalk.yellow(`  ${msg}`));
+      stats.addLog({ ts: Date.now(), accountId: "pool", model: "-", type: "route", details: msg });
+    }
+  };
   /** Pacing in force: the configured one, or the governor's from stage 1 on. */
   const paceInForce = () => governedWeeklyPace(weeklyPaceCfg ?? null, governor.applied);
   const sessionRouter = new SessionRouter({
@@ -618,6 +678,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
   // First judgement once both histories are back, then every minute.
   governorTick();
   setInterval(governorTick, 60_000).unref();
+  spillPlannerTick();
+  setInterval(spillPlannerTick, 60_000).unref();
   // Outcomes (quota-history.ts): every tick, a seat at or past the soft cap
   // on its week while another seat under the cap has a fifth of its week left
   // is stranded for the tick's length; a weekly reset that passed with no
@@ -971,6 +1033,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // account. Cost-weighted tokens; "unknown" until enough readings pair up.
       supply: supplySnapshot(pool.getAll(), Date.now(), seatSizesNow()),
       governor: governor.snapshot(),
+      spillPlanner: spillPlanner.snapshot(),
       // POST /v1/messages requests retried inside the router, by how they ended
       // and by what refused them. Totals since the router started.
       failover: failoverCounters.snapshot(),
@@ -1486,6 +1549,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       opengatewayStatus.lastSkipAt = Date.now();
     },
     onOpenGatewayFallback: ({ upstreamModel, poolWaitSeconds, usage, failedAfterStart, clientClosed, ...activity }) => {
+      if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
+        input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
+      }), "fallback");
       opengatewayStatus.serving = true;
       opengatewayStatus.requests++;
       opengatewayStatus.lastServedAt = Date.now();
@@ -1529,6 +1595,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
           return spill !== null && !pool.getAll().some(a =>
             a.enabled && a.healthy && pool.canServe(a.id, model) && a.rateLimits.fiveHourUtil < spill.poolUtil);
         },
+        // The spill planner's lane for this request's session.
+        plannedSpill: (model, sessionId, body, priority) => spillPlanner.shouldSpill(model, sessionId, body, priority),
       },
     } : {}),
     onOllamaSkip: (reason) => {
@@ -1536,6 +1604,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       ollamaStatus.lastSkipAt = Date.now();
     },
     onOllamaFallback: ({ upstreamModel, poolWaitSeconds, spill, usage, failedAfterStart, clientClosed, ...activity }) => {
+      if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
+        input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
+      }), "fallback");
       if (!ollamaStatus.serving && !spill) {
         logOllamaTransition("ollama", `every account blocked for ${poolWaitSeconds}s`);
         ollamaStatus.serving = true;

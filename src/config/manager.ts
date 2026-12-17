@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, copyFileSync } from "fs";
 import { DEFAULT_WEEKLY_PACE, type WeeklyPaceConfig } from "../proxy/weekly-pace.js";
 import { resolveGovernorConfig, type GovernorConfig } from "../proxy/demand-governor.js";
+import { resolveSpillPlannerConfig, type SpillPlannerConfig } from "../proxy/spill-planner.js";
 import { randomBytes } from "crypto";
 import { CONFIG_DIR, ACCOUNTS_PATH, CONFIG_PATH, SESSIONS_PATH } from "./paths.js";
 import { persistenceFrozen } from "./persistence-gate.js";
@@ -399,6 +400,12 @@ export interface ProxyConfig {
       enabled?: boolean; enforce?: boolean; stageOverride?: number;
       thresholds?: number[]; hysteresis?: number; delayMs?: number; throttleBoost?: number; spillPoolUtil?: number;
     };
+    /** Spill planner (proxy/spill-planner.ts). Off unless `enabled`;
+     *  observe-only unless `enforce` too. */
+    spillPlanner?: {
+      enabled?: boolean; enforce?: boolean; protect?: string[]; horizonHours?: number;
+      startBelow?: number; stopAbove?: number; band?: number; movesPerMinute?: number;
+    };
   };
   /** Present only when this machine is in "client" mode (connected to a remote CC-Router) */
   client?: ClientConfig;
@@ -525,6 +532,11 @@ export function getRefreshLeadMs(): number {
 /** `routing.governor`, every bad field at its default; off when absent. */
 export function getGovernorConfig(): GovernorConfig {
   return resolveGovernorConfig(readConfig().routing?.governor);
+}
+
+/** `routing.spillPlanner`, every bad field at its default; off when absent. */
+export function getSpillPlannerConfig(): SpillPlannerConfig {
+  return resolveSpillPlannerConfig(readConfig().routing?.spillPlanner);
 }
 
 export function getWeeklyPace(): WeeklyPaceConfig | undefined {

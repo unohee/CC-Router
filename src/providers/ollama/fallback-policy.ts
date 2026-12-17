@@ -248,6 +248,9 @@ export interface OllamaDecisionInput {
   /** Whether the pool's 5-hour headroom is nearly gone. Read only when spill is
    *  configured, the request's tier may spill, and Anthropic could still serve. */
   poolTight?: () => boolean;
+  /** The spill planner (proxy/spill-planner.ts) put this request's session on
+   *  the fallback lane. Read only while Anthropic could still serve. */
+  plannedSpill?: () => boolean;
 }
 
 /** A tier name for `claudeModel`, with frontier counted as opus. */
@@ -262,12 +265,14 @@ export function decideOllamaFallback(input: OllamaDecisionInput): OllamaDecision
   if (!config) return { use: false, reason: "disabled" };
   if (!config.model) return { use: false, reason: "no-model" };
   // Spill: Anthropic can still serve, but its 5-hour headroom is nearly gone, so
-  // the tiers the operator listed go to Ollama now instead of after the 429.
+  // the tiers the operator listed go to Ollama now instead of after the 429; or
+  // the spill planner put the session on the fallback lane ahead of the wall.
   // Everything below except the wait checks still applies to a spilled request.
   let spilled = false;
   if (input.anthropicAvailable()) {
     const tier = spillTierOf(input.claudeModel);
-    if (!config.spill || !tier || !config.spill.tiers.includes(tier) || !input.poolTight?.()) {
+    const tight = !!config.spill && !!tier && config.spill.tiers.includes(tier) && input.poolTight?.() === true;
+    if (!tight && input.plannedSpill?.() !== true) {
       return { use: false, reason: "anthropic-available" };
     }
     spilled = true;
