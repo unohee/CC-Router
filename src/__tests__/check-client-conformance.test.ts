@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -53,9 +53,18 @@ describe("check-client-conformance", () => {
   });
 
   it("reads the verified list newest first, so the rule has one end to compare to", () => {
+    // Assert the ORDER, not a version literal: the list grows every time the
+    // suite verifies a new client, and a literal here fails on that growth
+    // rather than on a broken sort.
     const versions = checker.verifiedVersions();
     expect(versions.length).toBeGreaterThan(0);
-    expect(versions[0]).toBe("2.1.351");
+    const file = JSON.parse(readFileSync(new URL("../continuity/verified-clients.json", import.meta.url), "utf8"));
+    const newest = file.verified
+      .map((v: { version: string }) => v.version)
+      .sort((a: string, b: string) => b.localeCompare(a, undefined, { numeric: true }))[0];
+    expect(versions[0]).toBe(newest);
+    // Numeric-aware, not lexicographic: "2.1.9" must sort below "2.1.10".
+    expect([...versions].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))).toEqual([...versions].reverse());
   });
 
   it("reads the health URL from an environment file when none is passed", () => {
