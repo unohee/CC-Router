@@ -41,7 +41,7 @@ describe("the real-client suite is opt-in in three states", () => {
     const { code, out } = runSuite({});
     expect(code).toBe(0);
     expect(out).toMatch(/14 skipped/);
-  });
+  }, 120_000);
 
   it("fails when the run was asked for but no usable binary exists", () => {
     // The exact shape the previous bug produced: requested, unusable, green.
@@ -50,7 +50,10 @@ describe("the real-client suite is opt-in in three states", () => {
     expect(out).toMatch(/no usable claude binary/);
     // And it must not pretend the cases ran.
     expect(out).not.toMatch(/14 passed/);
-  });
+    // This file matches the `unit` project (vitest.config.ts excludes only
+    // *-http.test.ts), so vitest's default 5 s timeout would apply and each
+    // case spawns a nested `node vitest.mjs`; a cold npm ci runner can exceed it.
+  }, 120_000);
 
   it("runs the 14 cases when asked for and a real binary is given", () => {
     const real = process.env["CC_ROUTER_REAL_CLIENT_TEST_BIN"] ?? join(process.env["HOME"] ?? "", ".local", "bin", "claude");
