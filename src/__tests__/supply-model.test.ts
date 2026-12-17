@@ -12,7 +12,7 @@ import {
   COST_WEIGHTS, DEFAULT_SUPPLY_OPTIONS, capacityFromSeatSize, computeSupply, costWeighted, demandProfile, estimateCapacity,
   forecastDemand, projectExhaustion, type LiveAccount,
 } from "../proxy/supply-model.js";
-import { routerPort, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening, signalStop } from "./helpers/router-process.js";
 
 // The supply model turns quota readings and hourly usage into: what one
 // percent of each window buys per account, what the pool is expected to ask
@@ -288,7 +288,7 @@ async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
   return {
     base: `http://127.0.0.1:${port}`, child,
     stop: async () => {
-      if (child.exitCode === null) child.kill("SIGTERM");
+      if (child.exitCode === null) signalStop(child);
       await Promise.race([once(child, "exit"), new Promise(r => setTimeout(r, 4000))]);
       if (child.exitCode === null) child.kill("SIGKILL");
     },
