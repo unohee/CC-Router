@@ -150,20 +150,12 @@ export async function requestStop(child: ChildProcess, base: string, secret = ""
   signalStop(child);
 }
 
-/**
- * The same stop, for a synchronous callback (a stream reader that has to ask at the
- * moment it sees the first chunk). The request is sent, not awaited: the caller waits
- * for `exit` afterwards, as it does after a signal. On Windows the signal it falls back
- * to cannot drain, so this must reach the endpoint to be a stop at all.
- */
+/** `requestStop` for a synchronous callback; the request is sent, not awaited. */
 export function requestStopNow(child: ChildProcess, base: string, secret = ""): void {
   void requestStop(child, base, secret);
 }
 
-/**
- * Ask a supervised router to hand over, the way the tests ask for a stop: over HTTP,
- * because SIGHUP reaches a process only on POSIX and Windows has no equivalent.
- */
+/** Ask a supervised router to hand over; SIGHUP reaches a process only on POSIX. */
 export function requestReloadNow(child: ChildProcess, base: string, secret = ""): void {
   void (async () => {
     if (child.exitCode !== null) return;
