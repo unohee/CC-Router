@@ -1,0 +1,246 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "@fontsource-variable/public-sans";
+@import "@fontsource-variable/jetbrains-mono";
+
+:root {
+  --radius: 0.5rem;
+
+  --background: #eef2f5;
+  --foreground: #0e1621;
+  --card: #ffffff;
+  --card-foreground: #0e1621;
+  --popover: #ffffff;
+  --popover-foreground: #0e1621;
+  --primary: #1d5bd8;
+  --primary-foreground: #ffffff;
+  --secondary: #e3e9f0;
+  --secondary-foreground: #0e1621;
+  --muted: #e3e9f0;
+  --muted-foreground: #4a5868;
+  --accent: #e3e9f0;
+  --accent-foreground: #0e1621;
+  --destructive: #c8322b;
+  --border: #d3dbe4;
+  --input: #7d8a99;
+  --ring: #1d5bd8;
+
+  --state-ok: #17794a;
+  --state-watch: #b06a00;
+  --state-watch-ink: #8a5a00;
+  --state-problem: #c8322b;
+  --state-problem-wash: color-mix(in srgb, #c8322b 6%, #ffffff);
+  --state-watch-wash: color-mix(in srgb, #b06a00 7%, #ffffff);
+  --track: #e3e9f0;
+  --track-outline: #7d8a99;
+  --hatch: #7d8a99;
+
+  --chart-1: #1d5bd8;
+  --chart-2: #0f8f8a;
+  --chart-3: #6b7f2a;
+  --chart-4: #5a6b85;
+  --chart-5: #2f8fc8;
+  --chart-6: #8c6d3f;
+  --chart-7: #4e7d5b;
+  --chart-8: #9a5b7a;
+
+  --heat-1: #6b93d9;
+  --heat-2: #3f6fc9;
+  --heat-3: #24519f;
+  --heat-4: #12306a;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --background: #0a0f15;
+    --foreground: #e6edf5;
+    --card: #111923;
+    --card-foreground: #e6edf5;
+    --popover: #111923;
+    --popover-foreground: #e6edf5;
+    --primary: #5b9cff;
+    --primary-foreground: #0a0f15;
+    --secondary: #1c2632;
+    --secondary-foreground: #e6edf5;
+    --muted: #1c2632;
+    --muted-foreground: #a3b1c2;
+    --accent: #1c2632;
+    --accent-foreground: #e6edf5;
+    --destructive: #ff6b5e;
+    --border: #263241;
+    --input: #6b7a8c;
+    --ring: #5b9cff;
+
+    --state-ok: #3fbf7f;
+    --state-watch: #f0b43c;
+    --state-watch-ink: #f0b43c;
+    --state-problem: #ff6b5e;
+    --state-problem-wash: color-mix(in srgb, #ff6b5e 10%, #111923);
+    --state-watch-wash: color-mix(in srgb, #f0b43c 9%, #111923);
+    --track: #1c2632;
+    --track-outline: #6b7a8c;
+    --hatch: #6b7a8c;
+
+    --chart-1: #5b9cff;
+    --chart-2: #2fc4bd;
+    --chart-3: #a3b84a;
+    --chart-4: #93a3bd;
+    --chart-5: #4fb8f0;
+    --chart-6: #c9a066;
+    --chart-7: #7fbf8f;
+    --chart-8: #d58fb0;
+
+    --heat-1: #3f74c9;
+    --heat-2: #5d93e6;
+    --heat-3: #93b9f2;
+    --heat-4: #d0e2fc;
+  }
+}
+
+@theme inline {
+  --font-sans: "Public Sans Variable", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, monospace;
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --color-ok: var(--state-ok);
+  --color-watch: var(--state-watch);
+  --color-watch-ink: var(--state-watch-ink);
+  --color-problem: var(--state-problem);
+  --color-problem-wash: var(--state-problem-wash);
+  --color-watch-wash: var(--state-watch-wash);
+  --color-track: var(--track);
+  --color-track-outline: var(--track-outline);
+  --color-hatch: var(--hatch);
+
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-chart-6: var(--chart-6);
+  --color-chart-7: var(--chart-7);
+  --color-chart-8: var(--chart-8);
+
+  --color-heat-1: var(--heat-1);
+  --color-heat-2: var(--heat-2);
+  --color-heat-3: var(--heat-3);
+  --color-heat-4: var(--heat-4);
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  html {
+    color-scheme: light dark;
+  }
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-size: 14px;
+    line-height: 1.45;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@utility hatch {
+  background-image: repeating-linear-gradient(135deg, var(--hatch) 0 1px, transparent 1px 5px);
+}
+
+/* Pool map: the router and its seats as a synoptic chart. */
+.pm-flow { fill: none; stroke: var(--primary); stroke-opacity: 0.55; stroke-linecap: round; }
+.pm-flow[data-hairline="true"] { stroke: var(--track-outline); stroke-opacity: 1; }
+.pm-flow[data-unknown="true"], .pm-flow[data-fallback="true"] { stroke-dasharray: 3 4; }
+.pm-pulse { fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 14 600; stroke-dashoffset: 0; opacity: 0; animation: pm-pulse 600ms ease-out 1; }
+@keyframes pm-pulse { 0% { stroke-dashoffset: 0; opacity: 0.9; } 100% { stroke-dashoffset: -320; opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .pm-pulse { display: none; animation: none; } }
+.pm-router-node { fill: var(--primary); }
+.pm-router-core { fill: var(--card); }
+.pm-label { fill: var(--foreground); font-size: 13px; }
+.pm-strong { font-weight: 600; }
+.pm-muted { fill: var(--muted-foreground); font-size: 12px; }
+.pm-muted[data-tone="problem"] { fill: var(--state-problem); }
+.pm-muted[data-tone="watch"] { fill: var(--state-watch-ink); }
+.pm-hit { fill: transparent; }
+.pm-node { outline: none; transition: opacity 150ms; }
+.pm-node[data-dim="true"] { opacity: 0.55; }
+.pm-node:focus-visible .pm-hit { stroke: var(--ring); stroke-width: 2; }
+.pm-disc { fill: var(--track); }
+.pm-disc-rim { fill: none; stroke: var(--track-outline); stroke-width: 1.5; }
+.pm-disc-none { fill: url(#pm-hatch); stroke: var(--track-outline); stroke-width: 1.5; stroke-dasharray: 3 3; }
+.pm-hatch-line { stroke: var(--hatch); stroke-width: 1.5; }
+.pm-wedge { fill: var(--primary); }
+.pm-arc-track { fill: none; stroke: var(--track); stroke-width: 3.5; }
+.pm-arc { fill: none; stroke: var(--primary); stroke-width: 3.5; stroke-linecap: round; }
+.pm-arc-none { fill: none; stroke: var(--hatch); stroke-width: 1.5; stroke-dasharray: 2 4; }
+.pm-wedge[data-tone="watch"] { fill: var(--state-watch); }
+.pm-wedge[data-tone="problem"] { fill: var(--state-problem); }
+.pm-arc[data-tone="watch"] { stroke: var(--state-watch); }
+.pm-arc[data-tone="problem"] { stroke: var(--state-problem); }
+.pm-ring { fill: none; stroke-width: 2; }
+.pm-ring[data-ring="problem"] { stroke: var(--state-problem); }
+.pm-ring[data-ring="watch"] { stroke: var(--state-watch); stroke-dasharray: 5 3; }
+.pm-barb { stroke: var(--foreground); stroke-width: 1.5; stroke-linecap: round; }
+.pm-fallback-node { fill: var(--card); stroke: var(--track-outline); stroke-width: 1.5; }
+[data-dim-rows="true"] [data-account]:not([data-focused="true"]) { opacity: 0.55; }
+.pm-defs { position: absolute; }
+
+@media (forced-colors: active) {
+  .strip[data-level="problem"] {
+    border: 2px solid CanvasText;
+  }
+  .strip[data-level="watch"] {
+    border: 2px dashed CanvasText;
+  }
+  .meter-track {
+    border-color: CanvasText;
+  }
+  .meter-fill {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .meter-cap {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+  .hatch {
+    background-image: none;
+    border: 1px dashed CanvasText;
+  }
+  [aria-pressed="true"] {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+  .pm-flow, .pm-arc, .pm-arc-track, .pm-disc-rim, .pm-disc-none, .pm-arc-none, .pm-ring, .pm-barb, .pm-fallback-node, .pm-hatch-line, .pm-pulse {
+    stroke: CanvasText;
+  }
+  .pm-router-node, .pm-wedge, .pm-label, .pm-muted {
+    fill: CanvasText;
+  }
+  .pm-disc, .pm-router-core, .pm-fallback-node {
+    fill: Canvas;
+  }
+}

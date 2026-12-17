@@ -1,4 +1,76 @@
 import type { ChildProcess } from "node:child_process";
+import { createSocket, type Socket as UdpSocket } from "node:dgram";
+import { connect, createServer, type Socket } from "node:net";
+
+/**
+ * Ports for routers spawned as child processes, handed out once per host while the
+ * claiming process lives.
+ *
+ * The range sits below the kernel's ephemeral range (Linux 32768–60999, macOS and
+ * Windows 49152–65535), so no listen(0) or outgoing connection takes a port between
+ * the pick and the child's bind, and below Kubernetes' NodePort range (30000–32767).
+ * A NAT rule can send loopback connections for a port elsewhere while nothing local
+ * listens on it, so a bind there succeeds and the test's requests reach another
+ * server: on a k3s host, 30081–30084 answered with a SOCKS5 refusal (05 FF). Any
+ * redirect, in this range or not, fails the self-connect check.
+ *
+ * Test workers are separate processes, and other test runs share the host. A claim is a
+ * UDP socket bound to the same number: the bind is atomic across processes, it does not
+ * occupy the TCP port the router needs, and the kernel drops it when the claimer exits.
+ */
+export const ROUTER_PORTS = { low: 20_000, high: 30_000 } as const;
+const SELF_CONNECT_MS = 3_000;
+const claims: UdpSocket[] = [];
+
+function claim(port: number): Promise<UdpSocket | null> {
+  return new Promise(resolve => {
+    const socket = createSocket("udp4");
+    socket.once("error", () => { socket.close(); resolve(null); });
+    socket.bind({ port, address: "127.0.0.1", exclusive: true }, () => { socket.unref(); resolve(socket); });
+  });
+}
+
+function reachesItself(port: number): Promise<boolean> {
+  return new Promise(resolve => {
+    const server = createServer();
+    let client: Socket | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let settled = false;
+    const settle = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      client?.destroy();
+      server.close(() => resolve(ok));
+    };
+    server.on("connection", accepted => {
+      if (accepted.remotePort === client?.localPort) settle(true);
+      else accepted.destroy();
+    });
+    server.once("error", () => { settled = true; resolve(false); });
+    server.listen(port, "127.0.0.1", () => {
+      client = connect({ host: "127.0.0.1", port });
+      client.once("error", () => settle(false));
+      timer = setTimeout(() => settle(false), SELF_CONNECT_MS);
+    });
+  });
+}
+
+export async function routerPort(range: { low: number; high: number } = ROUTER_PORTS): Promise<number> {
+  const size = range.high - range.low;
+  const start = Math.floor(Math.random() * size);
+  for (let i = 0; i < size; i++) {
+    const port = range.low + (start + i) % size;
+    const held = await claim(port);
+    if (!held) continue;
+    if (await reachesItself(port)) {
+      claims.push(held);
+      return port;
+    }
+    held.close();
+  }
+  throw new Error(`no usable port in ${range.low}–${range.high - 1}`);
+}
 
 /**
  * How long a spawned router may take to print "Listening:".

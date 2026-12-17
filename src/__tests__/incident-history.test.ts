@@ -9,7 +9,7 @@ import { DAY_MS, HOUR_MS, RETENTION_DAYS, UsageHistory, type UsageFile } from ".
 import { readUsageFile, writeUsageFile } from "../config/usage-store.js";
 import { INCIDENT_HOURS, summarizeUsage } from "../proxy/usage-summary.js";
 import { renderDashboardHtml } from "../proxy/web-dashboard.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The supply side of the hourly history: when upstream refused or failed, and
 // when the router's own throttle held requests back. These are kept per hour
@@ -201,14 +201,6 @@ describe("incidents on the dashboard", () => {
 const SECRET = "s3cret-for-the-incident-test";
 const SESSION = "sess-89ab0123-4567-89ef-0123-456789abcdef";
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 type Reply = "ok" | "503" | "429";
 interface Fixture { dir: string; queue: Reply[]; upstream: Server; upstreamPort: number }
@@ -246,7 +238,7 @@ async function fixture(): Promise<Fixture> {
 interface Router { base: string; child: ChildProcess; stop: () => Promise<void> }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"),

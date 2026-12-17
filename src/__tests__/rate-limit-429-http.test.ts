@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
 
 // The 429 branch lives inside the proxy's response hook, so it can only be
 // exercised by a real request going through a real server. Nothing here touches
@@ -24,14 +24,6 @@ const OK: Reply = {
   body: { id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 } },
 };
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 /** Runs the real router in front of a fake upstream that answers from `script`, in order. */
 async function withRouter(script: Reply[], run: (ctx: {
@@ -55,7 +47,7 @@ async function withRouter(script: Reply[], run: (ctx: {
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as { port: number }).port;
 
-  const port = await freePort();
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",
     expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,
@@ -128,8 +120,12 @@ it.concurrent("cools an unexplained 429 for 8s, not a minute, and logs who asked
     expect(out).not.toContain("authorization");
 
     // The activity log keeps the cooldown the router chose next to what upstream
-    // said; it used to be replaced by the body alone.
-    expect(await activity()).toContain("rate limited — cooldown 8s — upstream said: Error");
+    // said; it used to be replaced by the body alone. Since #62 the upstream quota
+    // view the 429 was judged on sits between the two.
+    const details = await activity();
+    expect(details.some(d =>
+      /^rate limited — cooldown 8s \[upstream status=allowed claim=- 5h=\S+ 7d=\S+\] — upstream said: Error$/.test(d),
+    ), JSON.stringify(details)).toBe(true);
     // A bare 429 says nothing about the account: it is relayed untouched and
     // the client keeps its own backoff.
     expect(res.headers.get("retry-after")).toBeNull();

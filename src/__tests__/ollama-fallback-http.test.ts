@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { BYTES_PER_TOKEN } from "../providers/openai/context-limits.js";
-import { waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
 
 // The Ollama fallback spans the cross-provider route, the pool, the /v1 proxy
 // and the health endpoint, so it is exercised through a real server. Both
@@ -54,12 +54,6 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  const port = await listen(s);
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Ctx {
   send: (opts?: { stream?: boolean; model?: string; content?: string; signal?: AbortSignal }) => Promise<Response>;
@@ -165,7 +159,7 @@ async function withRouter(
   const anthropicPort = await listen(anthropic);
   const ollamaPort = await listen(ollama);
 
-  const port = await freePort();
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",
     expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,
@@ -389,7 +383,7 @@ it.concurrent("returns to Anthropic on the first request after the cooldown expi
 });
 
 it.concurrent("falls through to the router's 429 on a refused connection, an empty stream or a dropped socket", async () => {
-  const closedPort = await freePort();
+  const closedPort = await routerPort();
   // A refused connection: baseUrl points at a port nothing listens on.
   await withRouter({ anthropic: [limited(7200)], ollamaConfig: { ...ENABLED, baseUrl: `http://127.0.0.1:${closedPort}` } }, async ({ send, health }) => {
     expect((await send()).status).toBe(429);

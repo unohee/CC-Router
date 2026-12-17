@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { createSeats, isFirstPlacement, seatMetrics, worstWindowUtil, PLACEMENT_REASONS, type SeatSources } from "../proxy/seat-metrics.js";
 import { DAY_MS, HOUR_MS, RETENTION_DAYS, UsageHistory, type UsageFile } from "../proxy/usage-history.js";
 import type { Account } from "../proxy/types.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // Seat metrics and predicates moved out of server.ts so the balance simulator
 // can drive exactly what production ranks on. These tests pin the moved code to
@@ -189,14 +189,6 @@ describe("placement counters", () => {
 const SECRET = "s3cret-for-the-seat-metrics-test";
 const SESSION = "sess-5ea7-0000-4000-8000-000000000001";
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Fixture { dir: string; queue: Array<"ok" | "429">; upstream: Server; upstreamPort: number }
 
@@ -236,7 +228,7 @@ async function fixture(): Promise<Fixture> {
 interface Router { base: string; child: ChildProcess; stop: () => Promise<void> }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"),

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Express, Request, Response } from "express";
+import { mountWebApp } from "./web-app.js";
 
 /**
  * A read-only usage page for the router, served from the router itself.
@@ -2132,6 +2133,8 @@ export interface WebDashboardOptions {
   usage?: (tz: string | undefined) => unknown;
   /** Usage over time by model, for a range and a viewer's time zone. Omit to leave the endpoint unmounted. */
   series?: (range: string | undefined, tz: string | undefined) => unknown;
+  /** Directory of the built web app (dist/web); defaults to the one beside this module. */
+  webRoot?: string;
 }
 
 /** Serve a JSON aggregate on an open route; the failure says nothing about why. */
@@ -2190,4 +2193,5 @@ export function mountWebDashboard(app: Express, opts: WebDashboardOptions = {}):
   app.get("/cc-router", (_req: Request, res: Response) => {
     res.redirect(302, DASHBOARD_PATH);
   });
+  mountWebApp(app, opts.webRoot);
 }

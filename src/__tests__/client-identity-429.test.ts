@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
 import { hasClaudeCodeIdentity } from "../proxy/client-identity.js";
-import { waitFor, waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
 
 // A bare 429 (no Retry-After, no window named, status still "allowed") for a
 // request without Claude Code identity is upstream refusing that client, not
@@ -41,14 +41,6 @@ const OK: Reply = {
   body: { id: "m", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 } },
 };
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Ctx {
   send: (headers?: Record<string, string>) => Promise<Response>;
@@ -74,7 +66,7 @@ async function withRouter(script: Reply[], run: (ctx: Ctx) => Promise<void>): Pr
   upstream.listen(0, "127.0.0.1");
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as { port: number }).port;
-  const port = await freePort();
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",
     expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,

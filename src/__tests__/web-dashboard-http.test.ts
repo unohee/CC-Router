@@ -1,11 +1,10 @@
 import { expect, it } from "vitest";
-import { createServer } from "node:http";
 import { spawn } from "node:child_process";
 import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The page is mounted ahead of the proxy-secret check because a browser
 // navigation cannot carry an Authorization header. That is only safe if nothing
@@ -13,11 +12,7 @@ import { waitForListening } from "./helpers/router-process.js";
 // with a secret set and asks each surface in turn.
 it("serves the usage page without the secret while everything else still demands it", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cc-router-dash-test-"));
-  const reservation = createServer();
-  reservation.listen(0, "127.0.0.1");
-  await once(reservation, "listening");
-  const port = (reservation.address() as { port: number }).port;
-  await new Promise<void>(r => reservation.close(() => r()));
+  const port = await routerPort();
 
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{
     id: "fixture", accessToken: "fixture", refreshToken: "fixture",

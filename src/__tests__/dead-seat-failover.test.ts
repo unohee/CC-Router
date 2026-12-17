@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { TokenPool, NoAvailableAccountError } from "../proxy/token-pool.js";
 import { ACCOUNT_USER_DEFAULTS, DEFAULT_RATE_LIMITS, type Account } from "../proxy/types.js";
-import { ROUTER_BOOT_MS, waitForListening, waitFor } from "./helpers/router-process.js";
+import { ROUTER_BOOT_MS, routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
 
 // A seat whose refresh token the server refused (invalid_grant) is dead in a few
 // hours at most. While another seat can serve it takes no work and its sessions
@@ -92,12 +92,6 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as { port: number }).port;
 }
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  const port = await listen(s);
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface HealthAccount { id: string; healthy: boolean; auth: { state: string } }
 
@@ -143,7 +137,7 @@ async function withRouter(
     id: a.id, accessToken: a.id, refreshToken: a.id, expiresAt: a.expiresAt, scopes: [], enabled: true,
   }))));
   writeFileSync(join(dir, "config.json"), JSON.stringify({}));
-  const port = await freePort();
+  const port = await routerPort();
   const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
     `import {startServer} from './src/proxy/server.ts'; await startServer({port:${port}, litellmUrl:'http://127.0.0.1:${anthropicPort}'});`], {
     env: {

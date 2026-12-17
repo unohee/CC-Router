@@ -14,7 +14,7 @@ import { SCENARIOS_2, type Scenario2 } from "./balance/scenarios-2.js";
 import { regressions, score, type ScenarioScore } from "./balance/score.js";
 import { regressions2, score2, strictlyBetter2, type ScenarioScore2 } from "./balance/score-2.js";
 import { simulate } from "./balance/sim.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // What a reload does to pins and load, and what failover does to them.
 // Every deploy is a reload: the pins come back from sessions.json. Before
@@ -207,14 +207,6 @@ const SECRET = "s3cret-for-the-balance-restore-test";
 const SEATS = ["a", "b", "c"];
 const DRY_SEAT = "a";
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 function reply(res: ServerResponse, seat: string, status: number, dry: boolean): void {
   const nowSec = Math.floor(Date.now() / 1000);
@@ -311,7 +303,7 @@ async function fixture(): Promise<Fixture> {
 interface Router { base: string; child: ChildProcess; stop: () => Promise<boolean> }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"), SESSIONS_PATH: join(f.dir, "sessions.json"),

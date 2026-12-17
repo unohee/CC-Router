@@ -12,7 +12,7 @@ import {
 import { decideOllamaFallback, resolveOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import { SessionRouter, type SessionTarget, type TargetMetrics } from "../proxy/session-router.js";
 import { DEFAULT_WEEKLY_PACE, type WeeklyPaceConfig } from "../proxy/weekly-pace.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The demand governor compares spend with the supply model's budget and
 // tightens in stages. Off by default, observe-only without enforce, and under
@@ -189,14 +189,6 @@ describe("config", () => {
 
 // ─── Through a real router, against a fake upstream ─────────────────────────
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Router { base: string; logs: () => string; stop: () => Promise<void>; upstream: Server; dir: string }
 
@@ -217,7 +209,7 @@ async function startRouter(governor: object | undefined): Promise<Router> {
     expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,
   }]));
   writeFileSync(join(dir, "config.json"), JSON.stringify(governor ? { routing: { governor } } : {}));
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(dir, "accounts.json"), CONFIG_PATH: join(dir, "config.json"),
@@ -264,7 +256,9 @@ interface GovernorView { enabled: boolean; enforce: boolean; stage: number; appl
 const health = async (base: string) =>
   (await (await fetch(`${base}/cc-router/health`, { signal: AbortSignal.timeout(5000) })).json()) as { governor: GovernorView };
 
-const DELAY = 1500;
+const DELAY = 3000;
+/** Long enough that an undelayed request on a host at load 50 still finishes far inside it. */
+const LONG_DELAY = 10_000;
 
 describe("the governor through a real router", () => {
   it("is off by default and shows so in health", async () => {
@@ -272,7 +266,10 @@ describe("the governor through a real router", () => {
     try {
       const h = await health(r.base);
       expect(h.governor).toMatchObject({ enabled: false, enforce: false, stage: 0, applied: 0 });
-      expect((await timed(r.base, "claude-haiku-4-5", SHORT)).ms).toBeLessThan(DELAY);
+      const haiku = await timed(r.base, "claude-haiku-4-5", SHORT);
+      expect(haiku.status).toBe(200);
+      expect(haiku.ms).toBeLessThan(LONG_DELAY);
+      expect((await health(r.base)).governor.hours.reduce((n, x) => n + x.delayed, 0)).toBe(0);
     } finally {
       await r.stop();
     }
@@ -302,11 +299,11 @@ describe("the governor through a real router", () => {
   }, 30_000);
 
   it("observe-only judges and logs the stage but delays nothing", async () => {
-    const r = await startRouter({ enabled: true, enforce: false, stageOverride: 4, delayMs: DELAY });
+    const r = await startRouter({ enabled: true, enforce: false, stageOverride: 4, delayMs: LONG_DELAY });
     try {
       const haiku = await timed(r.base, "claude-haiku-4-5", SHORT);
       expect(haiku.status).toBe(200);
-      expect(haiku.ms).toBeLessThan(DELAY - 100);
+      expect(haiku.ms).toBeLessThan(LONG_DELAY - 100);
       const h = await health(r.base);
       expect(h.governor).toMatchObject({ enabled: true, enforce: false, stage: 4, applied: 0 });
       expect(h.governor.hours.reduce((n, x) => n + x.delayed, 0)).toBe(0);

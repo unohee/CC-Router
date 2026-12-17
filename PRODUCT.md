@@ -52,11 +52,24 @@ show.
   time, 5-hour and 7-day utilization with reset time. Pool-wide: request, error, refresh and token
   totals, cache hit ratio, a 20-entry (terminal) / 100-entry (server buffer) recent-activity log with
   per-request detail, and, on the web only, 90 days of hourly token history by model.
-- **Web page constraints**: one inline script and one inline style under a sha256 CSP, no inline
-  `style=""` attributes, DOM built with `textContent` only, no third-party assets, works with
-  forced-colors, light and dark.
+- **Web page constraints** (rewritten 2026-12-16 for the rebuild as a bundled Svelte 5 +
+  shadcn-svelte single-page app; the legacy page met the same properties with one hash-pinned inline
+  script and style):
+  - **No external origin at runtime.** Scripts, styles and fonts are built into the router's own
+    bundle and served by the router; nothing is fetched from a CDN or third party.
+  - **CSP without `'unsafe-inline'`.** `script-src 'self'`, `style-src 'self'`, no inline `<script>`
+    or `<style>` in the document and no `style=""` attributes in served markup; the page's only
+    connections go back to the router that served it. Zero `securitypolicyviolation` events in a real
+    browser is the acceptance test, not an assumption about a library.
+  - **No markup from data.** Upstream error text, model names and log fields are attacker-influenced;
+    they are rendered as text only (no `{@html}`, no `innerHTML`).
+  - **Secret-free aggregates only.** The page and the endpoints it reads (`/cc-router/health`,
+    `/cc-router/usage-history`, `/cc-router/usage-series`) are served without the proxy secret and
+    carry nothing that would need one.
+  - Works with forced-colors, light and dark, and under `prefers-reduced-motion`.
 - **"No reading" is a real state, not zero.** Unmeasured values show as "no reading" / "not measured
-  yet"; a fake 0% is never acceptable. Recorded-zero and no-data are also distinct in the history grid.
+  yet", in words and in graphics (a no-reading meter or ring is drawn differently from an empty one);
+  a fake 0% is never acceptable. Recorded-zero and no-data are also distinct in the history grid.
 - **Terminal constraints**: Ink (React) renderer; must tolerate arbitrary pane sizes and not rely on a
   full-screen terminal. The current layout is not height-aware (fixed 20 log rows plus a details box) and
   not width-aware; this is a known defect, not a design choice.
@@ -65,7 +78,10 @@ show.
 
 ## Evidence on Hand
 
-- `assets/dashboard.png` (README screenshot of the web page).
+- `assets/dashboard.png` (README screenshot, upstream's terminal UI).
+- `docs/design/audit-before.md` and `docs/design/before/` (2026-12-16): the `/impeccable audit` of the
+  legacy web page with screenshots, axe-core and detector output, taken from live data with account
+  and session ids anonymized.
 - The live router's real health and usage-history data (read through `/cc-router/health` and
   `/cc-router/usage-history`); no usability research, analytics, or user quotes exist and none should be
   invented.

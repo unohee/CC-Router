@@ -216,7 +216,9 @@ describe("forwardToOllama", () => {
       res.write(STREAM_EVENTS[0] + STREAM_EVENTS[1]); // then silence
     });
     const res = new FakeRes();
-    const outcome = await forward(base, res, 150);
+    // The first events must land inside the idle window before the silence is measured;
+    // 150 ms was shorter than a loaded host takes to deliver them.
+    const outcome = await forward(base, res, 1_500);
     expect(outcome).toMatchObject({ ok: true, failedAfterStart: true });
     expect(res.writableEnded).toBe(true);
     expect(res.body).not.toContain("message_stop");

@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { EventEmitter } from "node:events";
 import { parseBuildInfo, readBuildInfo, UNKNOWN_BUILD } from "../proxy/build-info.js";
 import { InFlightCounter, countsAsInFlight } from "../proxy/in-flight.js";
-import { ROUTER_BOOT_MS, waitForListening, waitFor } from "./helpers/router-process.js";
+import { ROUTER_BOOT_MS, routerPort, waitFor, waitForListening } from "./helpers/router-process.js";
 
 // A deploy waits until health reports the sha it shipped, and before a cold
 // restart for no request in flight. Both have to be right on the wire.
@@ -81,14 +81,6 @@ interface Health {
   inFlight: { requests: number; served: number };
 }
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 // Spawns a real router: the process-test budget, not the 5 s unit default.
 it("health reports the build and the requests still being answered", { timeout: 4 * ROUTER_BOOT_MS }, async () => {
@@ -107,7 +99,7 @@ it("health reports the build and the requests still being answered", { timeout: 
   upstream.listen(0, "127.0.0.1");
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as { port: number }).port;
-  const port = await freePort();
+  const port = await routerPort();
   const sha = "c".repeat(40);
   writeFileSync(join(dir, "build-info.json"), JSON.stringify({ sha, dirty: false, builtAt: "2026-11-19T00:00:00.000Z", version: "1.0.0" }));
   writeFileSync(join(dir, "accounts.json"), JSON.stringify([{

@@ -12,7 +12,7 @@ import { emptyPlacementCounts } from "../proxy/seat-metrics.js";
 import { HOUR_MS, DAY_MS } from "../proxy/usage-history.js";
 import { WEEK_SEC } from "../proxy/weekly-pace.js";
 import type { Account } from "../proxy/types.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // Outcomes: whether placement worked, per seat, kept in the hourly quota store.
 // What placement sees right now is in health.balance already; these say what
@@ -244,14 +244,6 @@ describe("health balance", () => {
 
 const SECRET = "s3cret-for-the-balance-outcomes-test"; // gitleaks:allow (a test router's proxy secret, not a credential)
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Fixture {
   dir: string; upstream: Server; upstreamPort: number;
@@ -300,7 +292,7 @@ async function fixture(): Promise<Fixture> {
 interface Router { base: string; child: ChildProcess; stop: () => Promise<boolean> }
 
 async function startRouter(f: Fixture): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(f.dir, "accounts.json"), CONFIG_PATH: join(f.dir, "config.json"), SESSIONS_PATH: join(f.dir, "sessions.json"),

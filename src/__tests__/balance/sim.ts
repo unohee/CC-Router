@@ -59,6 +59,14 @@ const WEEK_MS = 7 * 24 * HOUR_MS;
 /** Simulated runs start here (a Monday, 00:00 UTC), so hour-of-day profiles line up. */
 export const SIM_EPOCH = Date.UTC(2026, 10, 16, 0, 0);
 
+/**
+ * Wall-clock budget for a test or hook that runs the simulator. The work is synchronous
+ * CPU: a two-day run takes 0.3-1.4 s on this 16-core host at load 15-36, 6.9 s with a quarter of one core
+ * (CPUQuota=25%), and over 5 s inside a full suite at load 75-80 on 16 cores. One number,
+ * shared, like ROUTER_BOOT_MS, instead of the 5 s unit default it was silently relying on.
+ */
+export const SIMULATION_MS = 120_000;
+
 /** mulberry32: small, fast, and the same sequence for the same seed everywhere. */
 export function rng(seed: number): () => number {
   let a = seed >>> 0;

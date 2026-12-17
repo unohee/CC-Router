@@ -8,7 +8,7 @@ import { once } from "node:events";
 import { FAILOVER_OUTCOMES, FAILOVER_REASONS, FailoverCounters, reasonOfStatus } from "../proxy/failover.js";
 import { countRecent429s } from "../proxy/severity.js";
 import { renderDashboardHtml } from "../proxy/web-dashboard.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // Failover is visible: health counts requests that entered it by how they
 // ended and by what refused them, the dashboard draws that, a refusal the
@@ -82,14 +82,6 @@ describe("the docs", () => {
 
 // ─── Through a real router, against a fake upstream ─────────────────────────
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface FailoverView {
   enabled: boolean; requests: number; retries: number; lastAt: number | null;
@@ -126,7 +118,7 @@ describe("failover in health, through a real router", () => {
       id, accessToken: id, refreshToken: id, expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,
     }))));
     writeFileSync(join(dir, "config.json"), "{}");
-    const port = await freePort();
+    const port = await routerPort();
     const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e",
       `import {startServer} from './src/proxy/server.ts'; await startServer({port:${port}, litellmUrl:'http://127.0.0.1:${(upstream.address() as { port: number }).port}'});`], {
       env: { ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",

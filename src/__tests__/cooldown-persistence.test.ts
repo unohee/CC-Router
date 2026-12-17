@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { once } from "node:events";
 import { MAX_READING_AGE_MS, restoreAccountState, snapshotAccountState, type AccountStateFile } from "../config/account-state.js";
 import { DEFAULT_RATE_LIMITS, type Account } from "../proxy/types.js";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // Cooldowns and the last rate-limit reading survive a restart (atomic, 0600,
 // beside accounts.json) unless they have expired, so a restarted router routes
@@ -99,19 +99,11 @@ describe("restore", () => {
 
 // ─── Through a real router, against a fake upstream ─────────────────────────
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 interface Router { base: string; child: ChildProcess; logs: () => string; stop: () => Promise<void> }
 
 async function startRouter(dir: string, upstreamPort: number): Promise<Router> {
-  const port = await freePort();
+  const port = await routerPort();
   const env: NodeJS.ProcessEnv = {
     ...process.env, HOST: "127.0.0.1", CC_ROUTER_DAEMON: "0",
     ACCOUNTS_PATH: join(dir, "accounts.json"), CONFIG_PATH: join(dir, "config.json"),

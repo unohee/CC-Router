@@ -5,7 +5,7 @@ import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { once } from "node:events";
-import { waitForListening } from "./helpers/router-process.js";
+import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // An upstream plan-limit 429 belongs to one pool account. These tests run the
 // real router in front of a fake upstream that answers per account token, and
@@ -30,14 +30,6 @@ const OK = {
   body: { id: "msg_1", type: "message", role: "assistant", content: [{ type: "text", text: "ok" }], usage: { input_tokens: 1, output_tokens: 1 } },
 };
 
-async function freePort(): Promise<number> {
-  const s = createServer();
-  s.listen(0, "127.0.0.1");
-  await once(s, "listening");
-  const port = (s.address() as { port: number }).port;
-  await new Promise<void>(r => s.close(() => r()));
-  return port;
-}
 
 async function withRouter(
   accounts: Array<string | Record<string, unknown>>,
@@ -60,7 +52,7 @@ async function withRouter(
   upstream.listen(0, "127.0.0.1");
   await once(upstream, "listening");
   const upstreamPort = (upstream.address() as { port: number }).port;
-  const port = await freePort();
+  const port = await routerPort();
   writeFileSync(join(dir, "accounts.json"), JSON.stringify(accounts.map(a => typeof a === "string" ? {
     id: a, accessToken: a, refreshToken: a, expiresAt: Date.now() + 86_400_000, scopes: [], enabled: true,
   } : a)));
