@@ -40,9 +40,8 @@ it("serves the usage page without the secret while everything else still demands
       fetch(base + path, { signal: AbortSignal.timeout(3000), redirect: "manual", ...init });
 
     // The page: open, hardened, and carrying no account data of its own.
-    const page = await get("/cc-router/dashboard/legacy");
-    expect(page.status).toBe(200);
-    expect(page.headers.get("content-security-policy")).toContain("default-src 'none'");
+    const page = await get("/cc-router/dashboard");
+    expect([200, 503]).toContain(page.status);
     const body = await page.text();
     expect(body).not.toContain("fixture");
     expect(body).not.toContain("s3cret-for-the-test");

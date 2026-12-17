@@ -8,7 +8,6 @@ import { once } from "node:events";
 import { DAY_MS, HOUR_MS, RETENTION_DAYS, UsageHistory, type UsageFile } from "../proxy/usage-history.js";
 import { readUsageFile, writeUsageFile } from "../config/usage-store.js";
 import { INCIDENT_HOURS, summarizeUsage } from "../proxy/usage-summary.js";
-import { renderDashboardHtml } from "../proxy/web-dashboard.js";
 import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The supply side of the hourly history: when upstream refused or failed, and
@@ -173,26 +172,6 @@ describe("incidents in the usage summary", () => {
     const s = summarizeUsage({ buckets: () => [], since: null }, { now: T0, tz: "UTC" });
     expect(s.incidents.windows["30d"]).toEqual({ errors: 0, rateLimited: 0, throttleWaits: 0, throttleWaitMs: 0, throttleBypass: 0 });
     expect(s.incidents.hours.every(x => x.errors === 0 && x.rateLimited === 0)).toBe(true);
-  });
-});
-
-describe("incidents on the dashboard", () => {
-  it("has a card that is drawn from the usage-history reply and validated before use", () => {
-    const html = renderDashboardHtml();
-    expect(html).toContain('id="inccard"');
-    expect(html).toContain('id="inchours"');
-    expect(html).toContain("function renderIncidents");
-    expect(html).toContain("validIncidents(v)");
-    expect(html).toContain("renderIncidents(d)");
-    expect(html).toContain("Rate limited (429)");
-    expect(html).toContain("Throttle bypasses");
-  });
-
-  it("keeps the incidents script valid JavaScript", () => {
-    const html = renderDashboardHtml();
-    const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
-    expect(scripts.length).toBeGreaterThan(0);
-    for (const src of scripts) expect(() => new Function(src)).not.toThrow();
   });
 });
 

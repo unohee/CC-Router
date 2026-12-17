@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { Server } from "node:http";
 import express from "express";
 import { WEB_APP_CSP, WEB_APP_OLD_PATH, WEB_APP_PATH, WEB_ASSETS_PATH, mountWebApp } from "../proxy/web-app.js";
-import { DASHBOARD_CSP, LEGACY_DASHBOARD_PATH, mountWebDashboard } from "../proxy/web-dashboard.js";
+import { mountWebDashboard } from "../proxy/web-dashboard.js";
 
 const INDEX = '<!doctype html><html><head><meta name="cc-router-dashboard" content="svelte"><script type="module" src="/cc-router/ui/assets/app-abc.js"></script></head><body><div id="app"></div></body></html>';
 
@@ -93,15 +93,5 @@ describe("web app route", () => {
     const old = await fetch(`${base}${WEB_APP_OLD_PATH}`, { redirect: "manual" });
     expect(old.status).toBe(302);
     expect(old.headers.get("location")).toBe(WEB_APP_PATH);
-  });
-
-  it("keeps the legacy page reachable at its own path, with its own hash-pinned CSP", async () => {
-    const base = await serve(app => mountWebDashboard(app, { webRoot: bundle() }));
-    const legacy = await fetch(`${base}${LEGACY_DASHBOARD_PATH}`);
-    expect(legacy.status).toBe(200);
-    expect(legacy.headers.get("content-security-policy")).toBe(DASHBOARD_CSP);
-    expect(await legacy.text()).not.toContain("cc-router-dashboard");
-    const next = await fetch(`${base}${WEB_APP_PATH}`);
-    expect(next.headers.get("content-security-policy")).toBe(WEB_APP_CSP);
   });
 });

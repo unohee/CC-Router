@@ -12,7 +12,6 @@ import {
   COST_WEIGHTS, DEFAULT_SUPPLY_OPTIONS, capacityFromSeatSize, computeSupply, costWeighted, demandProfile, estimateCapacity,
   forecastDemand, projectExhaustion, type LiveAccount,
 } from "../proxy/supply-model.js";
-import { renderDashboardHtml } from "../proxy/web-dashboard.js";
 import { routerPort, waitForListening } from "./helpers/router-process.js";
 
 // The supply model turns quota readings and hourly usage into: what one
@@ -260,21 +259,6 @@ describe("per-account spend in the quota history", () => {
     expect(q.restore({ version: 1, rows: [], spent: { lyra: "x", "bad id": 5, vega: -1 } })).toBe(true);
     expect(q.spentOf("lyra")).toBe(0);
     expect(q.spentOf("vega")).toBe(0);
-  });
-});
-
-describe("the dashboard", () => {
-  it("has a Supply card drawn from health and validated first", () => {
-    const html = renderDashboardHtml();
-    expect(html).toContain('id="supcard"');
-    expect(html).toContain("function renderSupply");
-    expect(html).toContain("renderSupply(h)");
-    expect(html).toContain("validSupply(x)");
-    expect(html).toContain("Today's pool budget");
-    expect(html).toContain("Runs out");
-    for (const src of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])) {
-      expect(() => new Function(src)).not.toThrow();
-    }
   });
 });
 

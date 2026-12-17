@@ -27,6 +27,6 @@ successor. Unit tests are vitest (`web/src/lib/model/*.test.ts`, project `web`);
 | a 5-hour window the response did not report | `accounts.test.ts` ('reads a window as a reading exactly when the router's verdict does', `fiveHourReported: false`) | covered |
 | supply capacities | `diagnostics.test.ts` ('supply capacities': known capacity with its band, unknown against its gate, an older router's capacity, runs out before the reset, unknown budget) | covered |
 
-Every legacy section is asserted present on `/cc-router/next` under the same heading by `parity.spec.ts`,
-which reads the names from the legacy page the fixture server mounts rather than from a list typed here.
-What is left before the legacy page and its tests can go: the `/cc-router` redirect (cutover milestone).
+Every legacy section is asserted present on `/cc-router/dashboard` under the same heading by `parity.spec.ts`,
+which read the names from the legacy page while it existed.
+Every row is covered and `/cc-router` now redirects to the rebuilt app, so the legacy page and its tests were removed. The section names that `parity.spec.ts` checks are now a fixed list in the spec.

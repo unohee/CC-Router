@@ -4,7 +4,6 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { CONTINUITY_CAUSES, CONTINUITY_RETENTION_MS, ContinuityLedger, MAX_HANDOFFS, causeOfStatus } from "../proxy/continuity-ledger.js";
 import type { HandoffReport } from "../daemon/handoff-protocol.js";
-import { renderDashboardHtml } from "../proxy/web-dashboard.js";
 import { FakeUpstream, listen, readStream, sendMessage, sseEvents, startRouter, type RouterRun } from "./helpers/continuity-harness.js";
 import { waitFor } from "./helpers/router-process.js";
 
@@ -81,19 +80,6 @@ describe("the ledger", () => {
     l.record("http-429");
     l.restore({ version: 1, hours: [], handoffs: [] });
     expect(l.dirty).toBe(true);
-  });
-});
-
-describe("the dashboard", () => {
-  it("has a Continuity card drawn from health, validated before use", () => {
-    const html = renderDashboardHtml();
-    expect(html).toContain('id="ctcard"');
-    expect(html).toContain("renderContinuity(h)");
-    expect(html).toContain("validContinuity(c)");
-    for (const label of ["Last hour", "Last day", "Handoffs, last day", "Last handoff"]) expect(html).toContain(label);
-    for (const src of [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1])) {
-      expect(() => new Function(src)).not.toThrow();
-    }
   });
 });
 
