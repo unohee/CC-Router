@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { HOUR_MS, DAY_MS, type UsageBucket } from "../proxy/usage-history.js";
-import { createUsageSeriesProvider, parseSeriesRange, summarizeSeries } from "../proxy/usage-series.js";
+import { createUsageSeriesProvider, parseSeriesRange, SERIES_RANGES, summarizeSeries } from "../proxy/usage-series.js";
 
 const NOW = Date.parse("2026-10-26T12:30:00Z");
 const HOUR = Math.floor(NOW / HOUR_MS) * HOUR_MS;
@@ -76,6 +76,57 @@ describe("summarizeSeries", () => {
     expect(parseSeriesRange("1y")).toBe("24h");
     expect(parseSeriesRange(["7d"])).toBe("24h");
     expect(parseSeriesRange("30d")).toBe("30d");
+    expect(parseSeriesRange("90d")).toBe("90d");
+  });
+
+  it("draws 90 days as one step per day, and never past the store's retention", () => {
+    const s = summarizeSeries(source([], HOUR), { now: NOW, range: "90d", tz: "UTC" });
+    expect(s.step).toBe("day");
+    expect(s.points).toHaveLength(90);
+    // 92 days of retention in the store, so a 90-day range cannot ask for a pruned bucket.
+    expect(SERIES_RANGES["90d"].count).toBeLessThanOrEqual(90);
+  });
+
+  it("reports the range's own rolling means as the pace baseline, per day whatever the step", () => {
+    // Four days, one bucket each. A bucket's total is input + output + cacheRead + cacheCreation,
+    // so 1000 + 100 + 1000 + 0 = 2100: the daily mean is 2100 whether the step is a day or an hour,
+    // and the recent mean over the last 7 days sees the same four days.
+    const day = Math.floor(NOW / HOUR_MS) * HOUR_MS;
+    const buckets = [0, 1, 2, 3].map(i => ({ ...bucket(0, "opus", { input: 1000 }), hour: day - (3 - i) * 24 * HOUR_MS }));
+    const daily = summarizeSeries(source(buckets, day - 3 * 24 * HOUR_MS), { now: NOW, range: "90d", tz: "UTC" });
+    expect(daily.pace.perDay.total).toBeCloseTo(2100, 5);
+    expect(daily.pace.recentPerDay.total).toBeCloseTo(2100, 5);
+    expect(daily.pace.recordedDays).toBeCloseTo(4, 5);
+  });
+
+  it("says nothing rather than zero when no step was recorded", () => {
+    const s = summarizeSeries(source([], null), { now: NOW, range: "90d", tz: "UTC" });
+    const none = { requests: null, output: null, total: null };
+    expect(s.pace.perDay).toEqual(none);
+    expect(s.pace.recentPerDay).toEqual(none);
+    expect(s.pace.recordedDays).toBe(0);
+    expect(s.pace.currentStepProgress).toBe(0);
+  });
+
+  it("scales each figure separately, so a request count is never compared with a token mean", () => {
+    const s = summarizeSeries(source([bucket(0, "opus")]), { now: NOW, range: "24h", tz: "UTC" });
+    const { requests, output, total } = s.pace.perDay;
+    // One bucket in a 24-hour range: its 2 requests are averaged over the 24 recorded hours, so the
+    // per-day mean is the bucket's own 2, spread over a day -- 2/24 a day. The token figures keep
+    // their own scales, which is the point: a request count is never put against a token mean.
+    expect(requests).toBeCloseTo(2, 5);
+    expect(total).toBeCloseTo(1110, 5);
+    expect(output).toBeCloseTo(100, 5);
+    expect(output).toBeLessThan(total!);
+  });
+
+  it("reports how far through the newest step the range has got, from the viewer's own clock", () => {
+    // 12:30Z is 21:30 in Seoul: 21.5 of 24 hours through the local day.
+    const s = summarizeSeries(source([{ ...bucket(0, "opus"), hour: HOUR }], HOUR), { now: NOW, range: "30d", tz: "Asia/Seoul" });
+    expect(s.pace.currentStepProgress).toBeCloseTo((21 * 3600 + 30 * 60) / 86_400, 4);
+    // An hourly step is aligned to the hour, so 30 minutes past it is half.
+    const hourly = summarizeSeries(source([bucket(0, "opus")], HOUR), { now: HOUR + HOUR_MS / 2, range: "7d", tz: "UTC" });
+    expect(hourly.pace.currentStepProgress).toBeCloseTo(0.5, 4);
   });
 
   it("memoises per range and zone, so the open route cannot be made to recompute at will", () => {

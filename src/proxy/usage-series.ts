@@ -14,13 +14,94 @@
 import { DAY_MS, HOUR_MS, type UsageBucket } from "./usage-history.js";
 import { localDateFn, resolveTimeZone, type UsageSource } from "./usage-summary.js";
 
-export type SeriesRange = "24h" | "7d" | "30d";
+export type SeriesRange = "24h" | "7d" | "30d" | "90d";
+/**
+ * The steps per range. 90 days is the store's own retention (RETENTION_DAYS = 92) less a margin,
+ * so this range can never ask for a bucket the store has already pruned: the oldest days simply
+ * come back with `recorded: false` until a year of use has accumulated.
+ */
 export const SERIES_RANGES: Record<SeriesRange, { step: "hour" | "day"; count: number }> = {
   "24h": { step: "hour", count: 24 },
   "7d": { step: "hour", count: 168 },
   "30d": { step: "day", count: 30 },
+  "90d": { step: "day", count: 90 },
 };
 const RANKING_DAYS = 30;
+
+/** The three figures a range's steps can be read by; the page picks the one it is showing. */
+export interface StepMeans {
+  requests: number | null;
+  output: number | null;
+  total: number | null;
+}
+
+/**
+ * The rolling average a range is read against: the mean of the whole range's steps and the mean of
+ * the last 7 days, both expressed per day. This is what "am I spending faster than usual?" is
+ * answered with, and it is computed here so the page never invents a baseline.
+ *
+ * The means are kept for all three figures rather than one: the page switches between requests,
+ * output tokens and all tokens, and comparing a request count with a token mean would be a
+ * meaningless ratio that still looked like an insight.
+ */
+export interface PaceBaseline {
+  /** Mean per day over every recorded step of the range. Null when nothing was recorded. */
+  perDay: StepMeans;
+  /** Mean per day over the last 7 recorded days, for a short-horizon comparison. */
+  recentPerDay: StepMeans;
+  /** Days the range covered, as a fraction when it is shorter than a day. */
+  recordedDays: number;
+  /**
+   * How far through the newest step the range has got, 0..1. The newest step is still filling, so
+   * comparing its running total with a whole step's mean would always read as a plunge.
+   */
+  currentStepProgress: number;
+}
+
+function paceOf(points: SeriesPoint[], stepsPerDay: number, stepProgress: number): PaceBaseline {
+  const recorded = points.filter(p => p.recorded);
+  return {
+    perDay: meansOf(recorded, null, stepsPerDay),
+    recentPerDay: meansOf(recorded, 7, stepsPerDay),
+    recordedDays: recorded.length / stepsPerDay,
+    currentStepProgress: Math.min(1, Math.max(0, stepProgress)),
+  };
+}
+
+/**
+ * How far through the newest step the range has got, 0..1.
+ *
+ * An hourly step is aligned to the hour, so its share is exact. A daily step is the viewer's
+ * calendar day, and its `start` field is UTC midnight of the date, which is not that day's
+ * beginning; the share comes from the local wall clock instead. A DST day is 23 or 25 hours and is
+ * treated as 24, which can misplace this scale by at most an hour of one day.
+ */
+function stepProgressOf(step: "hour" | "day", now: number, lastStart: number | null, tz: string): number {
+  if (lastStart === null) return 0;
+  if (step === "hour") return (now - lastStart) / HOUR_MS;
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: tz, hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+  }).formatToParts(now);
+  const at = (t: string) => Number(parts.find(p => p.type === t)?.value ?? 0);
+  return (at("hour") * 3600 + at("minute") * 60 + at("second")) / 86_400;
+}
+
+/**
+ * The mean of each figure over the recorded steps, in per-day terms. `stepsPerDay` is 24 for an
+ * hourly range and 1 for a daily one, so a per-hour figure is never shown as a day's.
+ *
+ * `lastDays` narrows to the newest N days, which is the short-horizon comparison; it counts days,
+ * not steps, so both kinds of range mean the same thing.
+ */
+function meansOf(points: SeriesPoint[], lastDays: number | null, stepsPerDay: number): StepMeans {
+  const take = lastDays === null ? points.length : Math.min(points.length, lastDays * stepsPerDay);
+  const used = points.slice(points.length - take);
+  if (!used.length) return { requests: null, output: null, total: null };
+  const sum = (pick: (p: SeriesPoint) => number[]) =>
+    used.reduce((n, p) => n + pick(p).reduce((a, v) => a + v, 0), 0);
+  const mean = (pick: (p: SeriesPoint) => number[]) => (sum(pick) / used.length) * stepsPerDay;
+  return { requests: mean(p => p.requests), output: mean(p => p.output), total: mean(p => p.total) };
+}
 
 export interface SeriesInfo {
   model: string;
@@ -63,10 +144,12 @@ export interface UsageSeries {
   series: SeriesInfo[];
   points: SeriesPoint[];
   totals: RangeTotals;
+  /** What the range's own spend is compared against: the rolling means for this range. */
+  pace: PaceBaseline;
 }
 
 export function parseSeriesRange(raw: unknown): SeriesRange {
-  return raw === "7d" || raw === "30d" ? raw : "24h";
+  return raw === "7d" || raw === "30d" || raw === "90d" ? raw : "24h";
 }
 
 const keyOf = (b: { provider: string; model: string }): string => `${b.provider}\u0000${b.model}`;
@@ -187,6 +270,11 @@ export function summarizeSeries(
     series,
     points,
     totals,
+    pace: paceOf(
+      points,
+      step === "hour" ? 24 : 1,
+      stepProgressOf(step, now, points.filter(p => p.recorded).at(-1)?.start ?? null, zone.tz),
+    ),
   };
 }
 

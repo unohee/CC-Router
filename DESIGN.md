@@ -222,7 +222,7 @@ Popover (the "why" notes on a quota window), Separator. The segments are a plain
 is loaded.
 
 ### Buttons
-Segments for range (24h / 7d / 30d) and measure (Requests / Output tokens / All tokens): a button
+Segments for range (24h / 7d / 30d / 90d) and measure (Requests / Output tokens / All tokens): a button
 group with ink fill on the active item, `aria-pressed` carrying the state. Text buttons ("Show as table", "Show all 50") are ghost buttons.
 
 ### Cards / Containers
@@ -265,6 +265,16 @@ one pulse along its flow line (≤ 600 ms, opacity and offset only). The station
 order after the sheet is laid out (260 ms, 45 ms apart), the one authored entrance on the page. Under
 forced-colors every stroke uses `CanvasText`, fills become hatches, and state is carried by the badge
 text. The map has a text equivalent: the Accounts list, linked by `aria-describedby`.
+
+### Pace line
+Under the range totals: one line comparing the newest step with the range's own rolling average
+("14% faster than usual: 2.8K requests this day against a 2.5K/day average"), and a second line
+comparing the last 7 days with the range average. Both are computed by the router, never in the page,
+and both follow the measure on screen — requests against a request mean, tokens against a token
+mean. The newest step is still running, so its figure is scaled by the share of the step that has
+passed before it is compared, and the line says how much has passed. Within 15% is drawn as quiet
+(the steady case); 15–50% ochre; past that red. With no baseline, or while the newest step has barely
+begun, the line is not shown at all.
 
 ## Do's and Don'ts
 

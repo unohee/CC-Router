@@ -2,13 +2,15 @@
   import { Button } from "$lib/components/ui/button";
   import * as Card from "$lib/components/ui/card";
   import {
-    chartGeometry, hint, legendRows, METRIC_KEYS, METRICS, nextPoint, pointText, RANGE_KEYS, SlotMap, tableView, totalsLine,
+    chartGeometry, hint, legendRows, METRIC_KEYS, METRICS, nextPoint, paceInsight, pointText, RANGE_KEYS, SlotMap, tableView,
+    totalsLine, trendInsight,
     type Metric, type SeriesRange,
   } from "$lib/model/activity";
   import { dur } from "$lib/model/format";
   import type { ActivitySeries } from "$lib/state/usage.svelte";
   import { cn } from "$lib/utils";
   import Segmented from "./Segmented.svelte";
+  import { TONE_TEXT } from "./tone";
   import { swatchFill, swatchPaint } from "./swatch";
 
   let { activity, now }: { activity: ActivitySeries; now: number } = $props();
@@ -25,6 +27,8 @@
   const index = $derived(d && selected !== null ? d.points.findIndex(p => p.start === selected) : -1);
   const info = $derived(d ? (index >= 0 ? pointText(d, index, activity.metric) : hint(d)) : "");
   const totals = $derived(d ? totalsLine(d) : null);
+  const pace = $derived(d ? paceInsight(d, activity.metric) : null);
+  const trend = $derived(d ? trendInsight(d, activity.metric) : null);
 
   const rangeOptions = RANGE_KEYS.map(r => ({ value: r, label: r }));
   const metricOptions = METRIC_KEYS.map(m => ({ value: m, label: m === "requests" ? "Requests" : m === "output" ? "Output tokens" : "All tokens" }));
@@ -73,6 +77,16 @@
       {/if}
       {#if totals}
         <p id="acttot" class="m-0 text-[13px] text-muted-foreground"><strong class="font-semibold text-foreground">{totals.lead}</strong> · {totals.rest}</p>
+        {#if pace || trend}
+          <div id="actpace" class="flex flex-col gap-1 text-[13px]">
+            {#if pace}
+              <p class="m-0" title={pace.title}>
+                <span class={cn("mr-1 font-bold", TONE_TEXT[pace.tone])} aria-hidden="true">{pace.tone === "ok" ? "–" : pace.tone === "watch" ? "▲" : "■"}</span>{pace.text}
+              </p>
+            {/if}
+            {#if trend}<p class="m-0 text-muted-foreground">{trend.text}</p>{/if}
+          </div>
+        {/if}
       {:else if !activity.failure}
         <p class="m-0 text-[13px] text-muted-foreground" aria-busy="true">Loading the {activity.range} series…</p>
       {/if}

@@ -7,7 +7,7 @@ import { pct, providerName } from "./history";
 export type { SeriesRange, UsageSeries };
 export type Metric = "requests" | "output" | "total";
 
-export const RANGES: Record<SeriesRange, string> = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" };
+export const RANGES: Record<SeriesRange, string> = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days" };
 export const METRICS: Record<Metric, string> = { requests: "requests", output: "output tokens", total: "tokens" };
 export const RANGE_KEYS = Object.keys(RANGES) as SeriesRange[];
 export const METRIC_KEYS = Object.keys(METRICS) as Metric[];
@@ -28,6 +28,19 @@ export function validSeries(d: unknown, asked: SeriesRange): UsageSeries | null 
   }
   const t = s.totals as Record<string, unknown> | undefined;
   if (!t || !isNum(t.requests) || !isNum(t.output) || !isNum(t.total) || (t.cacheHitRatio !== null && !isNum(t.cacheHitRatio))) return null;
+  // The pace block is optional on the wire so an older router still renders the chart; when it is
+  // present it must be well formed, or the insight is dropped rather than guessed at.
+  const pace = s.pace as Record<string, unknown> | undefined;
+  if (pace !== undefined) {
+    const okMean = (v: unknown) => v === null || (isNum(v) && v >= 0);
+    const okMeans = (m: unknown) => {
+      if (!m || typeof m !== "object") return false;
+      const x = m as Record<string, unknown>;
+      return okMean(x.requests) && okMean(x.output) && okMean(x.total);
+    };
+    if (!pace || !okMeans(pace.perDay) || !okMeans(pace.recentPerDay)) return null;
+    if (!isNum(pace.recordedDays) || !isNum(pace.currentStepProgress)) return null;
+  }
   return d as UsageSeries;
 }
 
@@ -141,7 +154,7 @@ export interface ChartGeometry {
   slot: number;
   ticks: { y: number; label: string; base: boolean }[];
   bars: Bar[];
-  xLabels: { x: number; label: string; anchor: "start" | "middle" }[];
+  xLabels: { x: number; label: string; anchor: "start" | "middle" | "end"; index: number }[];
   patterns: { id: string; color: number; size: number }[];
   aria: string;
 }
@@ -184,7 +197,10 @@ function axisLabels(d: UsageSeries, slot: number): ChartGeometry["xLabels"] {
     if (!want || cx - lastX < 44) return;
     const [, m, day] = p.date.split("-").map(Number);
     const label = d.step === "day" ? `${MONTHS[m - 1]} ${day}` : d.range === "24h" ? stepLabel(d, p, false) : `${DAYS[z.weekday]} ${z.day}`;
-    labels.push({ x: cx, label, anchor: i === 0 ? "start" : "middle" });
+    // The first and last labels are anchored inward: a centred label at either edge hangs past the
+    // viewBox, and the last one is where the newest data is, so it must stay readable.
+    const anchor = i === 0 ? "start" : i === n - 1 ? "end" : "middle";
+    labels.push({ x: cx, label, anchor, index: i });
     lastX = cx;
   });
   return labels;
@@ -238,4 +254,114 @@ export function tableView(d: UsageSeries, metric: Metric) {
       cells: p.recorded ? [...p[metric].map(v => num(v)), num(stack(p, metric))] : null,
     })),
   };
+}
+
+/**
+ * How the current spend compares with the range's own rolling average.
+ *
+ * The comparison is deliberately made against the average of the same range: "faster than usual"
+ * only means something relative to what "usual" is over the window being looked at. A 24-hour range
+ * is compared with the mean of its 24 hours, a 90-day range with the mean of its days.
+ *
+ * Nothing is reported when the baseline is missing or zero, or when there is no current step to
+ * compare: "no reading" is a state here too, never a 0% that would read as "exactly on average".
+ */
+export interface PaceInsight {
+  /** The current (last) step's figure, and the mean step the range is measured against. */
+  now: number;
+  mean: number;
+  /** now / mean - 1, so +0.4 is 40% faster than the range's average. */
+  ratio: number;
+  tone: "ok" | "watch" | "problem";
+  /** One line, in the page's own words. */
+  text: string;
+  /** The comparison's own caveat, for a tooltip. */
+  title: string;
+}
+
+/**
+ * How far off its rolling average a step has to be before it is worth a colour: under this the
+ * step is called steady, which is the honest reading of noise in a short series.
+ */
+const PACE_QUIET = 0.15;
+const PACE_LOUD = 0.5;
+
+/**
+ * How the current step compares with the range's own rolling average.
+ *
+ * The comparison is made against the average of the same range: "faster than usual" only means
+ * something relative to what "usual" is over the window being looked at. The figure compared is the
+ * one on screen -- requests against a request mean, tokens against a token mean -- because a request
+ * count against a token mean is a ratio with no meaning that would still look like an insight.
+ *
+ * The newest step is still filling. Its running total is scaled by how far through the step the
+ * clock has got before it is compared, or every reading would be a plunge that says nothing. When
+ * the step has barely begun the scale is too unstable to report, so nothing is said.
+ */
+export function paceInsight(d: UsageSeries, metric: Metric): PaceInsight | null {
+  const pace = d.pace;
+  if (!pace) return null;
+  const perDay = pace.perDay[metric];
+  if (perDay === null || perDay <= 0) return null;
+  const recorded = d.points.filter(p => p.recorded);
+  const last = recorded[recorded.length - 1];
+  if (!last) return null;
+
+  const progress = pace.currentStepProgress;
+  if (!isNum(progress) || progress <= 0.05) return null;
+
+  const unit = d.step === "hour" ? "hour" : "day";
+  // The baseline is per day; the step may be an hour, so bring it to the step's own scale.
+  const perStep = d.step === "hour" ? perDay / 24 : perDay;
+  if (!(perStep > 0)) return null;
+
+  // The running total, brought up to a whole step's worth so it can be compared with one.
+  const raw = stack(last, metric);
+  const now = raw / progress;
+  const ratio = now / perStep - 1;
+  const tone = Math.abs(ratio) < PACE_QUIET ? "ok" : Math.abs(ratio) < PACE_LOUD ? "watch" : "problem";
+  const pctOff = Math.round(Math.abs(ratio) * 100);
+  const soFar = progress < 0.999 ? ` — ${num(raw)} so far, ${Math.round(progress * 100)}% through the ${unit}` : "";
+  const text = Math.abs(ratio) < PACE_QUIET
+    ? `On pace this ${unit}: ${num(now)} ${METRICS[metric]} is within ${Math.round(PACE_QUIET * 100)}% of the range's ${num(perStep)}/${unit} average${soFar}.`
+    : `${pctOff}% ${ratio >= 0 ? "faster" : "slower"} than usual: ${num(now)} ${METRICS[metric]} this ${unit} against a ${num(perStep)}/${unit} average${soFar}.`;
+
+  return {
+    now, mean: perStep, ratio, tone, text,
+    title: `The average is the mean of this range's recorded ${unit}s (${num(perDay)}/day over ${Math.round(pace.recordedDays * 10) / 10} days), brought to one ${unit}. The newest ${unit} is still running, so its figure is scaled to a whole ${unit} by the ${Math.round(progress * 100)}% of it that has passed.`,
+  };
+}
+
+/**
+ * Spending faster or slower than the last week, on a daily scale.
+ *
+ * This is the one comparison that does not change with the selected range, because it answers a
+ * different question: not "is this step unusual" but "is the trend itself moving".
+ */
+export interface TrendInsight {
+  recent: number;
+  overall: number;
+  ratio: number;
+  text: string;
+}
+
+/**
+ * Spending faster or slower than the last week, on a daily scale.
+ *
+ * This is the one comparison that does not change with the selected range, because it answers a
+ * different question: not "is this step unusual" but "is the trend itself moving". It follows the
+ * metric on screen for the same reason as `paceInsight`.
+ */
+export function trendInsight(d: UsageSeries, metric: Metric): TrendInsight | null {
+  const p = d.pace;
+  if (!p) return null;
+  const overall = p.perDay[metric];
+  const recent = p.recentPerDay[metric];
+  if (overall === null || recent === null || overall <= 0) return null;
+  const ratio = recent / overall - 1;
+  const pctOff = Math.round(Math.abs(ratio) * 100);
+  const text = pctOff < 5
+    ? `The last 7 days match the range average (${num(recent)}/day).`
+    : `The last 7 days run ${pctOff}% ${ratio > 0 ? "above" : "below"} the range average: ${num(recent)}/day against ${num(overall)}/day.`;
+  return { recent, overall, ratio, text };
 }
