@@ -216,6 +216,9 @@ export function ollamaEffortFor(
 
 export type OllamaSkipReason =
   | "disabled"
+  /** The request carries Claude Code's auto-mode safeguards pair; only
+   *  Anthropic can answer it (proxy/safeguards.ts). */
+  | "safeguards"
   | "budget-exhausted"
   | "reserve-exhausted"
   | "balance-unknown"
@@ -251,6 +254,11 @@ export interface OllamaDecisionInput {
   /** The spill planner (proxy/spill-planner.ts) put this request's session on
    *  the fallback lane. Read only while Anthropic could still serve. */
   plannedSpill?: () => boolean;
+  /** The request carries Claude Code's auto-mode safeguards pair
+   *  (proxy/safeguards.ts). Anthropic subscription accounts only: a fallback
+   *  could not return `safeguard_results`, so Claude Code would abandon
+   *  server-side auto-mode classification for the rest of the session. */
+  safeguards?: boolean;
 }
 
 /** A tier name for `claudeModel`, with frontier counted as opus. */
@@ -264,6 +272,13 @@ export function decideOllamaFallback(input: OllamaDecisionInput): OllamaDecision
   const { config } = input;
   if (!config) return { use: false, reason: "disabled" };
   if (!config.model) return { use: false, reason: "no-model" };
+  // Claude Code's auto-mode safeguards pair is Anthropic's alone: no fallback
+  // provider can return `safeguard_results`, and answering without it makes
+  // Claude Code treat this router as incompatible and classify locally for the
+  // rest of the session (measured live 2026-12-19, proxy/safeguards.ts).
+  // Refused before any spill or wait check, so neither the tight-5h spill nor
+  // a blocked pool can route it away.
+  if (input.safeguards === true) return { use: false, reason: "safeguards" };
   // Spill: Anthropic can still serve, but its 5-hour headroom is nearly gone, so
   // the tiers the operator listed go to Ollama now instead of after the 429; or
   // the spill planner put the session on the fallback lane ahead of the wall.

@@ -2066,4 +2066,149 @@ describe("mountMessagesCrossProviderRoute", () => {
       });
     });
   });
+
+  describe("auto-mode safeguards: Anthropic accounts only", () => {
+    // Claude Code treats a session as server-classified only when a request
+    // carrying the `dangerous-tool-use-*` beta / top-level `safeguards` array
+    // reached Anthropic and its `safeguard_results` came back untouched. See
+    // proxy/safeguards.ts. Every provider-changing decision yields to this.
+    const SAFEGUARDS = [{ type: "dangerous_tool_use", classifier_context: { tool: "Bash" } }];
+    const beta = "oauth-2025-04-20,claude-code-20250219,dangerous-tool-use-2026-09-03";
+    const openAIAccount = {
+      id: "openai-victor", provider: "openai_subscription" as const,
+      accessToken: "access", refreshToken: "refresh",
+      expiresAt: Date.now() + 60 * 60 * 1000, enabled: true,
+    };
+
+    async function withServer(app: express.Express, fn: (url: string) => Promise<void>) {
+      const server = createServer(app);
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("server did not bind to a TCP port");
+      try {
+        await fn(`http://127.0.0.1:${address.port}`);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+      }
+    }
+
+    const post = (url: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+      fetch(`${url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+
+    it("refuses an explicit openai/* request instead of asking an OpenAI account to classify it", async () => {
+      const app = express();
+      const forwardOpenAI = vi.fn();
+      mountMessagesCrossProviderRoute(app, {
+        getOpenAIAccount: () => openAIAccount,
+        forwardOpenAI,
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (url) => {
+        const res = await post(url, {
+          model: "openai/gpt-5.6-terra", max_tokens: 16, safeguards: SAFEGUARDS,
+          messages: [{ role: "user", content: "hi" }],
+        }, { "anthropic-beta": beta });
+        expect(res.status).toBe(400);
+        expect((await res.json() as { error: { type: string } }).error.type).toBe("invalid_request_error");
+      });
+      expect(forwardOpenAI).not.toHaveBeenCalled();
+    });
+
+    it("asks for an Anthropic-only placement, and does not send a session pinned to OpenAI there", async () => {
+      const app = express();
+      const forwardOpenAI = vi.fn();
+      const placements: unknown[] = [];
+      mountMessagesCrossProviderRoute(app, {
+        getOpenAIAccount: () => openAIAccount,
+        modelRouting: { openAIDefaultModel: "gpt-5.6-terra" },
+        // What server.ts does: an anthropicOnly request drops the OpenAI pin
+        // and is placed on an Anthropic account.
+        resolveSessionTarget: (_id: string, _tokens: number | null, _model?: string, o?: { anthropicOnly?: boolean }) => {
+          placements.push(o);
+          return o?.anthropicOnly ? { provider: "anthropic", accountId: "intrect" } : { provider: "openai", accountId: "openai-victor" };
+        },
+        forwardOpenAI,
+      });
+      app.use((req, res) => res.status(200).json({ servedBy: "anthropic", pinned: req._ccSessionTarget }));
+
+      await withServer(app, async (url) => {
+        const res = await post(url, {
+          model: "claude-sonnet-5", max_tokens: 16, safeguards: SAFEGUARDS,
+          messages: [{ role: "user", content: "hi" }],
+        }, { "x-claude-code-session-id": "sess-safeguards" });
+        expect(res.status).toBe(200);
+        expect(await res.json()).toEqual({ servedBy: "anthropic", pinned: { provider: "anthropic", accountId: "intrect" } });
+      });
+      expect(placements).toEqual([{ anthropicOnly: true }]);
+      expect(forwardOpenAI).not.toHaveBeenCalled();
+    });
+
+    it("does not take the Ollama fallback, however blocked the Anthropic pool is", async () => {
+      const app = express();
+      const fetchImpl = vi.fn();
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => false,
+        getOpenAIAccount: () => null,
+        ollamaFallback: {
+          config: {
+            baseUrl: "http://ollama.invalid", apiKeyEnv: "K", minWaitSeconds: 0, model: "glm:cloud",
+            tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+          },
+          poolWaitSeconds: () => 7200,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        },
+      });
+      app.use((_req, res) => res.status(503).json({
+        type: "error", error: { type: "no_accounts", message: "no Anthropic account" },
+      }));
+
+      await withServer(app, async (url) => {
+        const res = await post(url, {
+          model: "claude-haiku-5-5", max_tokens: 16, safeguards: SAFEGUARDS,
+          messages: [{ role: "user", content: "hi" }],
+        }, { "anthropic-beta": beta });
+        // The client gets the Anthropic path's own answer, not an Ollama one.
+        expect(res.status).toBe(503);
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("keeps the ordinary cross-provider fallback for a request without the safeguards pair", async () => {
+      // The regression pin: nothing above may change what an ordinary request does.
+      const app = express();
+      let served = 0;
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => false,
+        modelRouting: { openAIDefaultModel: "gpt-5.6-terra" },
+        getOpenAIAccount: () => openAIAccount,
+        forwardOpenAI: async () => {
+          served++;
+          return new Response(JSON.stringify({
+            id: "r", model: "gpt-5.6-terra",
+            output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "from openai" }] }],
+            usage: { input_tokens: 1, output_tokens: 1 },
+          }), { status: 200, headers: { "content-type": "application/json" } });
+        },
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (url) => {
+        const res = await post(url, {
+          model: "claude-haiku-5-5", max_tokens: 16,
+          messages: [{ role: "user", content: "hi" }],
+        }, { "anthropic-beta": "oauth-2025-04-20,claude-code-20250219" });
+        expect(res.status).toBe(200);
+      });
+      expect(served).toBe(1);
+    });
+  });
 });
