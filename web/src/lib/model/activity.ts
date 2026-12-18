@@ -163,6 +163,8 @@ const LEFT = 46;
 const RIGHT = 4;
 const TOP = 10;
 const BOTTOM = 24;
+/** The narrowest the plot is drawn at; below this the axis labels cannot be placed. */
+const MIN_WIDTH = 260;
 const HEIGHT = 208;
 
 function barsOf(d: UsageSeries, metric: Metric, swatches: Swatch[], slot: number, plot: number, max: number): Bar[] {
@@ -215,7 +217,12 @@ function axisLabels(d: UsageSeries, slot: number): ChartGeometry["xLabels"] {
 
 export function chartGeometry(d: UsageSeries, metric: Metric, slots: SlotMap, available: number): ChartGeometry {
   const n = d.points.length;
-  const width = Math.max(available || 720, LEFT + RIGHT + n * 4, 300);
+  // The chart takes the room it is given. It used to force a floor of 4 px per step, so 168 hours
+  // needed 672 px and a 326 px phone box got a 722 px chart scrolled to its start -- which showed
+  // the oldest two days and left the newest data, the part anyone opens the page for, off screen.
+  // A narrow box now compresses the steps instead: the bars get thin, but every range shows the
+  // same span from oldest to newest, and no range needs a sideways scroll to reach today.
+  const width = Math.max(available || 720, MIN_WIDTH);
   const plot = HEIGHT - TOP - BOTTOM;
   const slot = (width - LEFT - RIGHT) / Math.max(1, n);
   const max = niceMax(d.points.reduce((m, p) => (p.recorded ? Math.max(m, stack(p, metric)) : m), 0));

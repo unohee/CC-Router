@@ -125,10 +125,21 @@ describe("the activity chart", () => {
     expect(t.rows[23].cells).toBeNull();
   });
 
-  it("labels days by their calendar date and widens the chart rather than squeezing 168 hours", () => {
+  it("fits the box it is given, at every range, so no range needs a sideways scroll to reach today", () => {
+    for (const range of ["24h", "7d", "30d", "90d"] as const) {
+      const d = fixtureSeries("ok", range, "Asia/Seoul");
+      // A phone-width box. The 7-day range used to force 722 px here and opened scrolled to its
+      // start, showing the oldest two days and hiding the newest.
+      expect(chartGeometry(d, "requests", new SlotMap(), 326).width, range).toBe(326);
+    }
+    // Below the floor the plot stops shrinking, so the axis labels can still be placed.
+    expect(chartGeometry(fixtureSeries("ok", "7d", "Asia/Seoul"), "requests", new SlotMap(), 120).width).toBe(260);
+  });
+
+  it("labels days by their calendar date", () => {
     const week = fixtureSeries("ok", "7d", "Asia/Seoul");
     const g = chartGeometry(week, "requests", new SlotMap(), 360);
-    expect(g.width).toBeGreaterThanOrEqual(46 + 4 + 168 * 4);
+    expect(g.width).toBe(360);
     const month = fixtureSeries("ok", "30d", "Asia/Seoul");
     const labels = chartGeometry(month, "requests", new SlotMap(), 720).xLabels.map(l => l.label);
     for (const l of labels) expect(l).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
