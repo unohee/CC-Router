@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { account, health, perfSnapshot, perfStat } from "../../../fixtures/health";
 import { accountsView } from "./accounts";
 import { validPerf, validSeverity, type HealthView } from "./health";
-import { arcPath, barbCount, barbStep, flowWidth, poolMapView, wedgePath } from "./poolmap";
+import { arcPath, barbCount, barbStep, flowWidth, poolMapView, sheetSize, wedgePath, withFit } from "./poolmap";
 
 const NOW = 1_800_000_000_000;
 
@@ -103,5 +103,45 @@ describe("pool map geometry", () => {
     expect(flowWidth(0, 100)).toEqual({ width: 1, hairline: true });
     expect(flowWidth(100, 100).width).toBeCloseTo(6, 5);
     expect(flowWidth(25, 100).width).toBeCloseTo(1.5 + 4.5 * 0.5, 5);
+  });
+});
+
+describe("the sheet filling the card it is drawn in", () => {
+  const two = () => mapOf(health([
+    account({ id: "seat-1", rateLimits: reading(0.1, 0.2) }, NOW),
+    account({ id: "seat-2", rateLimits: reading(0.3, 0.4) }, NOW),
+  ], {}, NOW)).view;
+
+  it("keeps the natural pitch when no box is known, and when the box is shorter than the sheet", () => {
+    const natural = sheetSize(2, false, null);
+    expect(sheetSize(2, false, { width: 720, height: 10 })).toEqual(natural);
+    expect(sheetSize(2, false, { width: 0, height: 900 })).toEqual(natural);
+  });
+
+  it("spreads the stations to fill a taller box, and never past 2.4x the natural pitch", () => {
+    const natural = sheetSize(2, false, null);
+    const tall = sheetSize(2, false, { width: 600, height: 600 });
+    expect(tall.pitch).toBeGreaterThan(natural.pitch);
+    expect(tall.height).toBeGreaterThan(natural.height);
+    const huge = sheetSize(2, false, { width: 600, height: 100_000 });
+    expect(huge.pitch).toBeCloseTo(natural.pitch * 2.4, 5);
+  });
+
+  it("re-lays out the same stations, in the same order, with the same figures", () => {
+    const before = two();
+    const after = withFit(before, { width: 600, height: 800 });
+    expect(after.stations.map(s => s.id)).toEqual(before.stations.map(s => s.id));
+    expect(after.stations.map(s => s.sevenDay)).toEqual(before.stations.map(s => s.sevenDay));
+    expect(after.stations.map(s => s.state)).toEqual(before.stations.map(s => s.state));
+    // Only the geometry moved: the stations are further apart and the sheet is taller.
+    expect(after.stations[1]!.y - after.stations[0]!.y).toBeGreaterThan(before.stations[1]!.y - before.stations[0]!.y);
+    expect(after.height).toBeGreaterThan(before.height);
+    expect(after.stations[0]!.flow.d).not.toBe(before.stations[0]!.flow.d);
+  });
+
+  it("is a no-op when the box already matches the natural sheet", () => {
+    const before = two();
+    const wide = withFit(before, { width: before.width, height: 1 });
+    expect(wide).toBe(before);
   });
 });
