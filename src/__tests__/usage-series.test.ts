@@ -87,46 +87,71 @@ describe("summarizeSeries", () => {
     expect(SERIES_RANGES["90d"].count).toBeLessThanOrEqual(90);
   });
 
-  it("reports the range's own rolling means as the pace baseline, per day whatever the step", () => {
-    // Four days, one bucket each. A bucket's total is input + output + cacheRead + cacheCreation,
-    // so 1000 + 100 + 1000 + 0 = 2100: the daily mean is 2100 whether the step is a day or an hour,
-    // and the recent mean over the last 7 days sees the same four days.
-    const day = Math.floor(NOW / HOUR_MS) * HOUR_MS;
-    const buckets = [0, 1, 2, 3].map(i => ({ ...bucket(0, "opus", { input: 1000 }), hour: day - (3 - i) * 24 * HOUR_MS }));
-    const daily = summarizeSeries(source(buckets, day - 3 * 24 * HOUR_MS), { now: NOW, range: "90d", tz: "UTC" });
-    expect(daily.pace.perDay.total).toBeCloseTo(2100, 5);
-    expect(daily.pace.recentPerDay.total).toBeCloseTo(2100, 5);
-    expect(daily.pace.recordedDays).toBeCloseTo(4, 5);
+  it("compares against the last 7 complete days, today left out", () => {
+    // NOW is 2026-10-26T12:30Z. The baseline is 19..25 October; a bucket on any of them counts,
+    // and one today (the 26th, hours 0-12) belongs to the current rate instead.
+    const at = (date: string) => Date.parse(`${date}T03:00:00Z`);
+    const buckets = [
+      { ...bucket(0, "opus", { input: 1000, output: 0, cacheRead: 0, cacheCreation: 0 }), hour: at("2026-10-25") },
+      { ...bucket(0, "opus", { input: 1000, output: 0, cacheRead: 0, cacheCreation: 0 }), hour: at("2026-10-24") },
+      { ...bucket(0, "opus", { input: 1000, output: 0, cacheRead: 0, cacheCreation: 0 }), hour: at("2026-10-26") },
+    ];
+    const s = summarizeSeries(source(buckets, at("2026-10-18")), { now: NOW, range: "90d", tz: "UTC" });
+    // Two days of 1000 each over 7 covered days: today's bucket is not part of the mean.
+    expect(s.pace.perDay.total).toBeCloseTo(2000 / 7, 5);
+    expect(s.pace.days).toBe(7);
   });
 
-  it("says nothing rather than zero when no step was recorded", () => {
+  it("answers the same baseline whatever range is drawn, so the verdict does not move with the range", () => {
+    const at = (date: string) => Date.parse(`${date}T03:00:00Z`);
+    // A bucket's total is input + output + cacheRead, so each is written with the other two zeroed.
+    const tok = (input: number) => ({ input, output: 0, cacheRead: 0, cacheCreation: 0 });
+    const buckets = [
+      { ...bucket(0, "opus", tok(600)), hour: at("2026-10-25") },
+      { ...bucket(0, "opus", tok(400)), hour: at("2026-10-22") },
+      { ...bucket(0, "opus", tok(100)), hour: at("2026-10-26") },
+    ];
+    const src = source(buckets, at("2026-10-18"));
+    const seen = (["24h", "7d", "30d", "90d"] as const).map(range =>
+      summarizeSeries(src, { now: NOW, range, tz: "UTC" }).pace.perDay.total);
+    expect(new Set(seen).size).toBe(1);
+    expect(seen[0]).toBeCloseTo(1000 / 7, 5);
+  });
+
+  it("divides by the days recording covered, not by seven, when the router is younger", () => {
+    const at = (date: string) => Date.parse(`${date}T03:00:00Z`);
+    // Recording began on the 23rd: only 23, 24 and 25 are covered baseline days.
+    const s = summarizeSeries(source([
+      { ...bucket(0, "opus", { input: 300, output: 0, cacheRead: 0, cacheCreation: 0 }), hour: at("2026-10-25") },
+    ], at("2026-10-23")), { now: NOW, range: "90d", tz: "UTC" });
+    expect(s.pace.days).toBe(3);
+    expect(s.pace.perDay.total).toBeCloseTo(100, 5);
+  });
+
+  it("measures the current rate over the trailing 24 hours, scaling the hour in progress", () => {
+    // NOW is 12:30, so the 12:00 hour is half over: its 100 is worth 200 for a whole hour.
+    const buckets = [
+      { ...bucket(0, "opus", { input: 100, output: 0, cacheRead: 0 }), hour: HOUR },
+      { ...bucket(0, "opus", { input: 50, output: 0, cacheRead: 0 }), hour: HOUR - 2 * HOUR_MS },
+      { ...bucket(0, "opus", { input: 999, output: 0, cacheRead: 0 }), hour: HOUR - 30 * HOUR_MS },
+    ];
+    const s = summarizeSeries(source(buckets, HOUR - 40 * HOUR_MS), { now: NOW, range: "24h", tz: "UTC" });
+    // The half hour's 100 is scaled to 200, the two-hour-old bucket counts as its own 50, and the
+    // 30-hour-old one is outside the trailing day.
+    expect(s.pace.currentPerDay.total).toBeCloseTo(250, 5);
+  });
+
+  it("floors the scale of a barely-begun hour, understating rather than inventing a rate", () => {
+    const justPast = HOUR + 60_000; // one minute into the hour
+    const s = summarizeSeries(source([{ ...bucket(0, "opus", { input: 10, output: 0, cacheRead: 0 }), hour: HOUR }], HOUR - 40 * HOUR_MS),
+      { now: justPast, range: "24h", tz: "UTC" });
+    // 10 tokens in 1/60 of an hour would scale to 600; the floor holds it to 10 / 0.05 = 200.
+    expect(s.pace.currentPerDay.total).toBeCloseTo(200, 5);
+  });
+
+  it("reports an empty baseline as zero days rather than a zero average", () => {
     const s = summarizeSeries(source([], null), { now: NOW, range: "90d", tz: "UTC" });
-    const none = { requests: null, output: null, total: null };
-    expect(s.pace.perDay).toEqual(none);
-    expect(s.pace.recentPerDay).toEqual(none);
-    expect(s.pace.recordedDays).toBe(0);
-    expect(s.pace.currentStepProgress).toBe(0);
-  });
-
-  it("scales each figure separately, so a request count is never compared with a token mean", () => {
-    const s = summarizeSeries(source([bucket(0, "opus")]), { now: NOW, range: "24h", tz: "UTC" });
-    const { requests, output, total } = s.pace.perDay;
-    // One bucket in a 24-hour range: its 2 requests are averaged over the 24 recorded hours, so the
-    // per-day mean is the bucket's own 2, spread over a day -- 2/24 a day. The token figures keep
-    // their own scales, which is the point: a request count is never put against a token mean.
-    expect(requests).toBeCloseTo(2, 5);
-    expect(total).toBeCloseTo(1110, 5);
-    expect(output).toBeCloseTo(100, 5);
-    expect(output).toBeLessThan(total!);
-  });
-
-  it("reports how far through the newest step the range has got, from the viewer's own clock", () => {
-    // 12:30Z is 21:30 in Seoul: 21.5 of 24 hours through the local day.
-    const s = summarizeSeries(source([{ ...bucket(0, "opus"), hour: HOUR }], HOUR), { now: NOW, range: "30d", tz: "Asia/Seoul" });
-    expect(s.pace.currentStepProgress).toBeCloseTo((21 * 3600 + 30 * 60) / 86_400, 4);
-    // An hourly step is aligned to the hour, so 30 minutes past it is half.
-    const hourly = summarizeSeries(source([bucket(0, "opus")], HOUR), { now: HOUR + HOUR_MS / 2, range: "7d", tz: "UTC" });
-    expect(hourly.pace.currentStepProgress).toBeCloseTo(0.5, 4);
+    expect(s.pace.days).toBe(0);
   });
 
   it("memoises per range and zone, so the open route cannot be made to recompute at will", () => {

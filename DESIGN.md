@@ -267,14 +267,17 @@ forced-colors every stroke uses `CanvasText`, fills become hatches, and state is
 text. The map has a text equivalent: the Accounts list, linked by `aria-describedby`.
 
 ### Pace line
-Under the range totals: one line comparing the newest step with the range's own rolling average
-("14% faster than usual: 2.8K requests this day against a 2.5K/day average"), and a second line
-comparing the last 7 days with the range average. Both are computed by the router, never in the page,
-and both follow the measure on screen — requests against a request mean, tokens against a token
-mean. The newest step is still running, so its figure is scaled by the share of the step that has
-passed before it is compared, and the line says how much has passed. Within 15% is drawn as quiet
-(the steady case); 15–50% ochre; past that red. With no baseline, or while the newest step has barely
-begun, the line is not shown at all.
+Under the range totals: one line comparing the current rate with the last 7 days. Both figures come
+from the router, and neither depends on the range on screen — the baseline is the mean of the last 7
+complete local days (today excluded, and divided by only the days recording covered), and the current
+rate is the trailing 24 hours with the hour in progress scaled by the share of it that has passed.
+"12% faster than the last 7 days: 3.3K requests/day against 2.9K/day."
+
+The comparison is fixed on purpose. A range-dependent mean made the same moment read "on pace" at 30
+days and "faster" at 90, and a 90-day mean carried the router's early low-use days. The figure
+compared follows the measure on screen: requests against a request rate, tokens against a token
+rate. Within 15% is drawn quiet; 15–50% ochre; past that red. With no covered baseline day the line
+is not shown at all.
 
 ## Do's and Don'ts
 

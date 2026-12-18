@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSeries } from "../../../fixtures/usage";
 import { usageSeries } from "../../../fixtures/usage-cases";
-import { chartGeometry, isCurrentAnswer, legendRows, nextPoint, niceMax, paceInsight, pointText, SlotMap, tableView, totalsLine, trendInsight, validSeries, type UsageSeries } from "./activity";
+import { chartGeometry, isCurrentAnswer, legendRows, nextPoint, niceMax, paceInsight, pointText, SlotMap, tableView, totalsLine, validSeries, type UsageSeries } from "./activity";
 
 const series = (over: Record<string, unknown> = {}) => validSeries(usageSeries(over), (over.range as "24h") ?? "24h") as UsageSeries;
 
@@ -136,121 +136,89 @@ describe("the activity chart", () => {
   });
 });
 
-describe("comparing the current step with the range's rolling average", () => {
-  // A step that is complete, so the scale factor is 1 and the numbers can be read directly.
-  const done = { currentStepProgress: 1 };
-  const withPace = (perDay: number | null, recent: number | null = perDay, over: Record<string, unknown> = {}) =>
+describe("the current rate against the last 7 days", () => {
+  const withPace = (perDay: number | null, current: number | null = perDay, days = 7, over: Record<string, unknown> = {}) =>
     series({
       pace: {
-        perDay: { requests: perDay, output: perDay, total: perDay },
-        recentPerDay: { requests: recent, output: recent, total: recent },
-        recordedDays: 1,
-        ...done,
+        perDay: { requests: perDay ?? 0, output: perDay ?? 0, total: perDay ?? 0 },
+        currentPerDay: { requests: current ?? 0, output: current ?? 0, total: current ?? 0 },
+        days,
       },
       ...over,
     });
 
-  it("says nothing when the router sent no baseline, or a zero one", () => {
+  it("says nothing without a baseline, rather than calling a missing reading steady", () => {
     expect(paceInsight(series({ pace: undefined }), "total")).toBeNull();
-    expect(paceInsight(withPace(null), "total")).toBeNull();
-    expect(paceInsight(withPace(0), "total")).toBeNull();
+    expect(paceInsight(withPace(1000, 1000, 0), "total")).toBeNull();
+    expect(paceInsight(withPace(0, 1000), "total")).toBeNull();
   });
 
-  it("says nothing when no step was recorded, rather than calling a missing reading steady", () => {
-    const empty = withPace(1000, 1000, { points: usageSeries().points.map(p => ({ ...p, recorded: false })) });
-    expect(paceInsight(empty, "total")).toBeNull();
-  });
-
-  it("compares the figure on screen with its own mean, never a request count with a token mean", () => {
-    // The same reply read by two metrics: each takes its own baseline, so the ratios differ.
+  it("compares the figure on screen with its own baseline, never a request count with a token mean", () => {
     const mixed = series({
       pace: {
         perDay: { requests: 100, output: 100_000, total: 1_000_000 },
-        recentPerDay: { requests: 100, output: 100_000, total: 1_000_000 },
-        recordedDays: 1, ...done,
+        currentPerDay: { requests: 100, output: 100_000, total: 3_000_000 },
+        days: 7,
       },
     });
-    const byRequests = paceInsight(mixed, "requests")!;
-    const byTokens = paceInsight(mixed, "total")!;
-    expect(byRequests.mean).toBeCloseTo(100 / 24, 5);
-    expect(byTokens.mean).toBeCloseTo(1_000_000 / 24, 5);
-    expect(byRequests.ratio).not.toBeCloseTo(byTokens.ratio, 3);
+    expect(paceInsight(mixed, "requests")!.ratio).toBeCloseTo(0, 5);
+    expect(paceInsight(mixed, "total")!.ratio).toBeCloseTo(2, 5);
   });
 
-  it("compares an hourly step against a day's mean brought to the hour", () => {
-    // 24 000/day is 1 000/hour. The last recorded hour holds 581 000 tokens over three models.
-    const p = paceInsight(withPace(24_000), "total")!;
-    expect(p.mean).toBeCloseTo(1000, 5);
-    expect(p.now).toBeCloseTo(581_000, 5);
-    expect(p.ratio).toBeGreaterThan(1);
-    expect(p.tone).toBe("problem");
-    expect(p.text).toContain("faster than usual");
+  it("names whether the current rate is faster or slower, and by how much", () => {
+    const faster = paceInsight(withPace(1000, 1500), "total")!;
+    expect(faster.text).toBe("50% faster than the last 7 days: 1.5K tokens/day against 1K/day.");
+    expect(faster.tone).toBe("problem");
+    const slower = paceInsight(withPace(1000, 400), "total")!;
+    expect(slower.text).toContain("60% slower than the last 7 days");
+    expect(slower.tone).toBe("problem");
   });
 
-  it("scales a step that is still running, so a part-filled hour is not read as a plunge", () => {
-    const hourTotal = usageSeries().points[23].total.reduce((a: number, b: number) => a + b, 0);
-    // Half an hour through, exactly half the expected total: on pace, not 50% slow.
-    const half = series({
-      pace: {
-        perDay: { requests: 0, output: 0, total: hourTotal * 24 },
-        recentPerDay: { requests: 0, output: 0, total: hourTotal * 24 },
-        recordedDays: 1, currentStepProgress: 0.5,
-      },
-      points: usageSeries().points.map(p => p.start === usageSeries().points[23].start
-        ? { ...p, total: p.total.map((v: number) => v / 2) } : p),
-    });
-    const p = paceInsight(half, "total")!;
-    expect(p.tone).toBe("ok");
-    expect(p.text).toContain("50% through the hour");
+  it("calls a rate within 15% steady and one between 15% and 50% watchful", () => {
+    expect(paceInsight(withPace(1000, 1100), "total")!.tone).toBe("ok");
+    expect(paceInsight(withPace(1000, 1100), "total")!.text).toContain("On pace");
+    expect(paceInsight(withPace(1000, 1300), "total")!.tone).toBe("watch");
   });
 
-  it("says nothing while the newest step has barely begun, where the scale is meaningless", () => {
-    const p = series({
-      pace: {
-        perDay: { requests: 1, output: 1, total: 1 },
-        recentPerDay: { requests: 1, output: 1, total: 1 },
-        recordedDays: 1, currentStepProgress: 0.01,
-      },
-    });
-    expect(paceInsight(p, "total")).toBeNull();
-  });
-
-  it("calls a step within a seventh of the average steady, and one past half of it loud", () => {
-    const hourTotal = usageSeries().points[23].total.reduce((a: number, b: number) => a + b, 0);
-    const steady = paceInsight(withPace(hourTotal * 24 * 1.1), "total")!;
-    expect(steady.tone).toBe("ok");
-    expect(steady.text).toContain("On pace this hour");
-    const loud = paceInsight(withPace(hourTotal * 24 * 2), "total")!;
-    expect(loud.tone).toBe("problem");
-    const mild = paceInsight(withPace(hourTotal * 24 * 1.3), "total")!;
-    expect(mild.tone).toBe("watch");
-    const slower = paceInsight(withPace(hourTotal * 24 * 3), "total")!;
-    expect(slower.text).toContain("slower than usual");
-  });
-
-  it("reads the daily trend against the same range, and only when both means exist", () => {
-    expect(trendInsight(series({ pace: undefined }), "total")).toBeNull();
-    expect(trendInsight(withPace(1000, null), "total")).toBeNull();
-    expect(trendInsight(withPace(1000, 1010), "total")!.text).toContain("match the range average");
-    expect(trendInsight(withPace(1000, 1500), "total")!.text).toContain("50% above");
-    expect(trendInsight(withPace(1000, 700), "total")!.text).toContain("30% below");
+  it("does not move when the range does, because both figures come from the router", () => {
+    // Same pace block on a 24-hour and a 90-day reply: the insight is identical.
+    const pace = { perDay: { requests: 10, output: 10, total: 10 }, currentPerDay: { requests: 20, output: 20, total: 20 }, days: 7 };
+    const day = series({ range: "24h", pace });
+    const ninety = series({ range: "90d", step: "day", pace });
+    expect(paceInsight(day, "total")).toEqual(paceInsight(ninety, "total"));
   });
 });
 
-describe("axis labels at the edges", () => {
-  it("anchors the first and last label inward, so neither hangs past the viewBox", () => {
+describe("x-axis labels", () => {
+  const approx = (t: string) => t.length * 6.2;
+
+  it("anchors the oldest and newest label inward, so neither hangs past the viewBox", () => {
     for (const range of ["24h", "7d", "30d", "90d"] as const) {
       const d = fixtureSeries("ok", range, "Asia/Seoul");
       const labels = chartGeometry(d, "requests", new SlotMap(), 720).xLabels;
-      if (labels.length < 2) continue;
-      // The rule is by position in the series, not by position in the label list: a range whose
-      // newest or oldest step carries no label is fine, and its edge labels stay centred.
       for (const l of labels) {
-        expect(l.anchor, `${range} i=${l.index}`).toBe(l.index === 0 ? "start" : l.index === d.points.length - 1 ? "end" : "middle");
+        const want = l.index === 0 ? "start" : l.index === d.points.length - 1 ? "end" : "middle";
+        expect(l.anchor, `${range} i=${l.index}`).toBe(want);
       }
-      // The newest step's label is the one that used to hang past the right edge.
-      const last = labels.find(l => l.index === d.points.length - 1);
-      if (last) expect(last.anchor, range).toBe("end");
+    }
+  });
+
+  it("never lets two labels overlap, at a wide or a narrow width", () => {
+    // 360 px is the case that catches a centred-width assumption: a day slot is about 3.4 px, so
+    // labels five steps apart are only 17 px apart while each is about 37 px wide.
+    for (const range of ["24h", "7d", "30d", "90d"] as const) {
+      for (const width of [720, 360]) {
+        const d = fixtureSeries("ok", range, "Asia/Seoul");
+        const labels = chartGeometry(d, "requests", new SlotMap(), width).xLabels;
+        const spans = labels.map(l => {
+          const w = approx(l.label);
+          return l.anchor === "end" ? [l.x - w, l.x] : l.anchor === "start" ? [l.x, l.x + w] : [l.x - w / 2, l.x + w / 2];
+        });
+        for (let i = 1; i < spans.length; i++) {
+          expect(spans[i][0], `${range} @${width}: "${labels[i - 1].label}" overlaps "${labels[i].label}"`)
+            .toBeGreaterThanOrEqual(spans[i - 1][1]);
+        }
+      }
     }
   });
 });
