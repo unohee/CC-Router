@@ -155,6 +155,22 @@ describe("SpillPlanner", () => {
     expect(p.snapshot()).toMatchObject({ spilling: false, fallbackReady: false });
   });
 
+  it("never moves a session out on a request carrying auto-mode safeguards", () => {
+    // The safeguards request itself must reach Anthropic; it also must not
+    // count as the session's request on the fallback lane...
+    const { p, advance } = planner({ remaining: 500, perHour: 100 });
+    p.update();
+    p.shouldSpill("claude-sonnet-5-5", "s");
+    for (let i = 0; i < 12; i++) { advance(5 * 60_000); p.observe("s", "claude-sonnet-5-5", 200 / 12, "claude"); }
+    p.update();
+    const movesBefore = p.snapshot().moves.toFallback;
+    expect(p.shouldSpill("claude-sonnet-5-5", "s", undefined, undefined, true)).toBe(false);
+    expect(p.judge("claude-sonnet-5-5", "s", undefined, undefined, true)).toBe(false);
+    expect(p.snapshot().moves.toFallback).toBe(movesBefore);
+    // ...while the same session's ordinary request still spills.
+    expect(p.shouldSpill("claude-sonnet-5-5", "s")).toBe(true);
+  });
+
   it("observe-only judges but never spills", () => {
     const { p, advance } = planner({ remaining: 500, perHour: 100, enforce: false });
     p.update();

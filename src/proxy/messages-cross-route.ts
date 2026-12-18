@@ -12,6 +12,7 @@ import { forwardOpenAICodexResponse } from "../providers/openai/codex-transport.
 import { codexCanHold, estimatePromptTokens } from "../providers/openai/context-limits.js";
 import { decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
 import { PRIORITY_HEADER } from "./demand-governor.js";
+import { carriesSafeguards } from "./safeguards.js";
 import type { OllamaBudgetVerdict } from "../providers/ollama/daily-budget.js";
 import type { OllamaDecision, ResolvedOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import { forwardToOllama } from "../providers/ollama/transport.js";
@@ -36,6 +37,9 @@ declare module "express-serve-static-core" {
      *  session's pinned account instead of drawing a fresh one. */
     _ccSessionTarget?: SessionTarget;
     _ccAnthropicModel?: string;
+    /** Claude Code's auto-mode safeguards pair was on this request
+     *  (proxy/safeguards.ts); it may be answered by Anthropic only. */
+    _ccSafeguards?: boolean;
   }
 }
 
@@ -99,7 +103,7 @@ export interface OllamaFallbackRouteOptions {
   spill?: () => ResolvedOllamaFallbackConfig["spill"];
   /** The spill planner put this session on the fallback lane. Asked only for
    *  /v1/messages, never for count_tokens. */
-  plannedSpill?: (model: string, sessionId: string, body: unknown, priority: unknown) => boolean;
+  plannedSpill?: (model: string, sessionId: string, body: unknown, priority: unknown, safeguards?: boolean) => boolean;
 }
 
 export interface MessagesCrossProviderRouteOptions {
@@ -127,6 +131,10 @@ export interface MessagesCrossProviderRouteOptions {
     sessionId: string,
     estimatedPromptTokens: number | null,
     model?: string,
+    /** The request carries Claude Code's auto-mode safeguards pair: an OpenAI
+     *  account cannot classify it, so the session must be placed on Anthropic
+     *  (and released if pinned to OpenAI) for this request. */
+    opts?: { anthropicOnly?: boolean },
   ) => SessionTarget | null;
   /** Read an existing pin without creating one. Used on the explicit `openai/*`
    *  route, which must honour an existing pin but must not itself decide that a
@@ -691,6 +699,7 @@ export function mountMessagesCrossProviderRoute(
     onSkip: ((reason: string) => void) | undefined,
     claudeModel: string,
     estimatedPromptTokens: number | null,
+    safeguards: boolean,
     request?: { sessionId: string; body: unknown; priority: unknown },
   ): OllamaDecision => {
     const decision = decideOllamaFallback({
@@ -701,10 +710,11 @@ export function mountMessagesCrossProviderRoute(
       estimatedPromptTokens,
       apiKey: () => fb?.apiKey(),
       matchedTiers: fb?.matchedTiers,
+      safeguards,
       ...(fb?.budget ? { budget: fb.budget } : {}),
       ...(fb?.poolTight ? { poolTight: () => fb.poolTight!(claudeModel) } : {}),
       ...(fb?.plannedSpill && request
-        ? { plannedSpill: () => fb.plannedSpill!(claudeModel, request.sessionId, request.body, request.priority) }
+        ? { plannedSpill: () => fb.plannedSpill!(claudeModel, request.sessionId, request.body, request.priority, safeguards) }
         : {}),
     });
     // Only a decision taken against a blocked pool is worth surfacing; the
@@ -714,9 +724,10 @@ export function mountMessagesCrossProviderRoute(
     }
     return decision;
   };
-  const decideOllama = (m: string, e: number | null, r?: { sessionId: string; body: unknown; priority: unknown }) =>
-    decideWith(ollama, opts.onOllamaSkip, m, e, r);
-  const decideOpenGateway = (m: string, e: number | null) => decideWith(opengateway, opts.onOpenGatewaySkip, m, e);
+  const decideOllama = (m: string, e: number | null, safeguards: boolean, r?: { sessionId: string; body: unknown; priority: unknown }) =>
+    decideWith(ollama, opts.onOllamaSkip, m, e, safeguards, r);
+  const decideOpenGateway = (m: string, e: number | null, safeguards: boolean) =>
+    decideWith(opengateway, opts.onOpenGatewaySkip, m, e, safeguards);
 
   // count_tokens is answered locally while requests are going to Ollama:
   // Ollama does not implement it (404; a known bug can hang the daemon on it),
@@ -743,8 +754,11 @@ export function mountMessagesCrossProviderRoute(
       if (!ollama && !opengateway) return next();
       {
         const estimated = estimatePromptTokens(req._ccRawBody);
-        const og = opengateway ? decideOpenGateway(route.upstreamModel, estimated) : null;
-        const decision = og?.use ? og : decideOllama(route.upstreamModel, estimated);
+        // A safeguards request is Anthropic-only: the local count is never used
+        // to keep it away from the account that must classify it.
+        const safeguards = carriesSafeguards(req.headers, req.body);
+        const og = opengateway ? decideOpenGateway(route.upstreamModel, estimated, safeguards) : null;
+        const decision = og?.use ? og : decideOllama(route.upstreamModel, estimated, safeguards);
         if (!decision.use) return next();
         res.json({ input_tokens: estimated ?? 0 });
       }
@@ -779,8 +793,27 @@ export function mountMessagesCrossProviderRoute(
       const requestedStream = req.body.stream === true;
       const startedAt = Date.now();
       const sessionId = String(req.headers["x-claude-code-session-id"] ?? "").trim();
+      // Claude Code's auto-mode safeguards pair: an Anthropic subscription
+      // account is the only provider that can classify the request, and the
+      // answer must come back with `safeguard_results` untouched. Every
+      // provider-changing decision below — an explicit or pinned openai/*
+      // account, the cross-provider fallback, the Ollama/OpenGateway last
+      // resort, and the in-router failover that reuses `_ccOllamaFailover` —
+      // yields to this.
+      const safeguards = carriesSafeguards(req.headers, req.body);
+      req._ccSafeguards = safeguards;
 
       if (route.provider === "openai_subscription") {
+        if (safeguards) {
+          res.status(400).json({
+            type: "error",
+            error: {
+              type: "invalid_request_error",
+              message: "This request carries Claude Code's auto-mode safeguards, which only an Anthropic account can classify; it was not sent to an OpenAI account",
+            },
+          });
+          return;
+        }
         // An explicit openai/* request from a session already pinned to an
         // OpenAI account stays on that account, so its prompt cache survives.
         // Peek rather than resolve: asking for a new assignment here would pin
@@ -948,7 +981,10 @@ export function mountMessagesCrossProviderRoute(
       // Anthropic proxy downstream reuses the same decision rather than
       // resolving again (which would advance the assignment cursor twice).
       const sessionTarget = sessionId && opts.resolveSessionTarget
-        ? opts.resolveSessionTarget(sessionId, estimatedPromptTokens, route.upstreamModel)
+        ? opts.resolveSessionTarget(
+          sessionId, estimatedPromptTokens, route.upstreamModel,
+          safeguards ? { anthropicOnly: true } : undefined,
+        )
         : null;
       if (sessionTarget) req._ccSessionTarget = sessionTarget;
 
@@ -956,7 +992,7 @@ export function mountMessagesCrossProviderRoute(
       // go there too — that is what keeps a conversation on one provider
       // instead of alternating models mid-thread. A failure here is silent and
       // falls through to Anthropic, same as the fallback path below.
-      if (sessionTarget?.provider === "openai" && openAIDefaultModel && tieredModel) {
+      if (!safeguards && sessionTarget?.provider === "openai" && openAIDefaultModel && tieredModel) {
         const outcome = await forwardAnthropicRequestAsOpenAI(
           crossProviderBody, res, requestedStream,
           opts.getOpenAIAccount, prepareOpenAIAccount, forwardOpenAI, opts.modelRouting,
@@ -1000,6 +1036,7 @@ export function mountMessagesCrossProviderRoute(
       }
 
       const anthropicExhausted =
+        !safeguards &&
         opts.crossProviderFallback === true &&
         opts.hasAvailableAnthropicAccount?.(route.upstreamModel) === false;
 
@@ -1056,6 +1093,8 @@ export function mountMessagesCrossProviderRoute(
         onSkip: ((reason: string) => void) | undefined,
         label: string,
       ): Promise<boolean> => {
+        // A safeguards request is refused by the fallback policy itself, so its
+        // skip reason still reaches health; this is the second line of defence.
         if (!fb || res.headersSent) return false;
         const decision = decide(route.upstreamModel, estimatedPromptTokens);
         if (!decision.use) return false;
@@ -1092,12 +1131,16 @@ export function mountMessagesCrossProviderRoute(
       // Ollama Cloud first (its included monthly credit is the cheaper pool),
       // OpenGateway behind it when Ollama does not answer.
       const plannedOllama = (m: string, e: number | null) =>
-        decideOllama(m, e, { sessionId, body: req.body, priority: req.headers[PRIORITY_HEADER] });
+        decideOllama(m, e, safeguards, { sessionId, body: req.body, priority: req.headers[PRIORITY_HEADER] });
+      const openGatewayOnly = (m: string, e: number | null) => decideOpenGateway(m, e, safeguards);
       const tryOllama = async (): Promise<boolean> =>
         (await tryFallback(ollama, plannedOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"))
-        || (await tryFallback(opengateway, decideOpenGateway, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"));
+        || (await tryFallback(opengateway, openGatewayOnly, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"));
       if (await tryOllama()) return;
-      if (ollama || opengateway) req._ccOllamaFailover = tryOllama;
+      // A safeguards request is never retried on a fallback, so the in-router
+      // failover keeps trying Anthropic accounts and relays the last refusal if
+      // none can serve — the router's normal Anthropic-format 429/503.
+      if ((ollama || opengateway) && !safeguards) req._ccOllamaFailover = tryOllama;
 
       next();
     },

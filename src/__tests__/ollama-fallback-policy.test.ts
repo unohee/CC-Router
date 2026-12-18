@@ -183,6 +183,19 @@ describe("spill: answering from Ollama before the pool is empty", () => {
     expect(decideOllamaFallback(spillInput({ anthropicAvailable: () => false, poolWaitSeconds: () => 7200 })))
       .not.toHaveProperty("spill");
   });
+
+  it("never spills a request carrying Claude Code's auto-mode safeguards", () => {
+    // Anthropic alone returns `safeguard_results`; answering from Ollama makes
+    // Claude Code drop server-side classification for the whole session.
+    expect(decideOllamaFallback(spillInput({ claudeModel: "claude-haiku-4-5", safeguards: true })))
+      .toEqual({ use: false, reason: "safeguards" });
+    expect(decideOllamaFallback(spillInput({ safeguards: true, plannedSpill: () => true })))
+      .toEqual({ use: false, reason: "safeguards" });
+    // The blocked-pool path too, however long the wait is.
+    expect(decideOllamaFallback(spillInput({
+      anthropicAvailable: () => false, poolWaitSeconds: () => 7200, safeguards: true,
+    }))).toEqual({ use: false, reason: "safeguards" });
+  });
 });
 
 describe("OpenGateway fallback config", () => {

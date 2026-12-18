@@ -89,6 +89,9 @@ declare module "express-serve-static-core" {
     /** Set by the cross-provider route: answer from Ollama once every account
      *  has refused. True when it answered (or the client is gone). */
     _ccOllamaFailover?: () => Promise<boolean>;
+    /** Set by the cross-provider route: the request carries Claude Code's
+     *  auto-mode safeguards pair (proxy/safeguards.ts). Anthropic accounts only. */
+    _ccSafeguards?: boolean;
   }
 }
 
@@ -797,10 +800,16 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     sessionId: string,
     estimatedPromptTokens: number | null = null,
     model?: string,
+    targetOpts?: { anthropicOnly?: boolean },
   ): SessionTarget | null => {
     if (!sessionAffinityEnabled) return null;
 
-    const codexFits = codexCanHold(estimatedPromptTokens);
+    // A safeguards request can only be classified by an Anthropic account
+    // (proxy/safeguards.ts). OpenAI leaves the candidate list — and, through
+    // the predicates below, loses any pin it held, because `resolve` keeps an
+    // existing pin on the retention predicate alone.
+    const anthropicOnly = targetOpts?.anthropicOnly === true;
+    const codexFits = !anthropicOnly && codexCanHold(estimatedPromptTokens);
     const candidates: SessionTarget[] = pool.getAll().map(a => ({
       provider: "anthropic" as const, accountId: a.id,
     }));
@@ -812,10 +821,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     // placed: `resolve` keeps an existing pin on the strength of the retention
     // predicate alone, without consulting the candidate list. So the predicates
     // are what actually release a pin the conversation has outgrown.
+    const providerAllowed = (t: SessionTarget): boolean => !anthropicOnly || t.provider === "anthropic";
     const usableNow = (t: SessionTarget): boolean =>
-      sessionTargetUsable(t, model) && targetCanHoldContext(t.provider, estimatedPromptTokens);
+      providerAllowed(t) && sessionTargetUsable(t, model) && targetCanHoldContext(t.provider, estimatedPromptTokens);
     const retainableNow = (t: SessionTarget): boolean =>
-      sessionTargetRetainable(t, model) && targetCanHoldContext(t.provider, estimatedPromptTokens);
+      providerAllowed(t) && sessionTargetRetainable(t, model) && targetCanHoldContext(t.provider, estimatedPromptTokens);
 
     const before = sessionRouter.peek(sessionId);
     const target = sessionRouter.resolve(sessionId, candidates, usableNow, sessionTargetUtil, retainableNow);
@@ -1596,7 +1606,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
             a.enabled && a.healthy && pool.canServe(a.id, model) && a.rateLimits.fiveHourUtil < spill.poolUtil);
         },
         // The spill planner's lane for this request's session.
-        plannedSpill: (model, sessionId, body, priority) => spillPlanner.shouldSpill(model, sessionId, body, priority),
+        plannedSpill: (model, sessionId, body, priority, safeguards) =>
+          spillPlanner.shouldSpill(model, sessionId, body, priority, safeguards),
       },
     } : {}),
     onOllamaSkip: (reason) => {
@@ -1821,8 +1832,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
             const estimated = estimatePromptTokens((req as Request)._ccRawBody);
             // The same fallbacks, in the same order, the retry would meet in
             // messages-cross-route: Codex first (when configured), then Ollama.
+            // A safeguards request has none — the retry must reach an Anthropic
+            // account, so its Retry-After names the pool's own wait
+            // (proxy/safeguards.ts).
             const fallbackServes = () =>
-              (initialConfig.crossProviderFallback === true
+              req._ccSafeguards !== true
+              && ((initialConfig.crossProviderFallback === true
                 && Boolean(modelRouting.openAIDefaultModel)
                 && openAIAccounts.some(a => canServeOpenAI(a, codexBudget ?? undefined))
                 && codexCanHold(estimated))
@@ -1833,7 +1848,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
                 poolWaitSeconds: () => pool.secondsUntilAvailable(model),
                 estimatedPromptTokens: estimated,
                 apiKey: () => (ollamaConfig ? readOllamaApiKey(ollamaConfig) : undefined),
-              }).use;
+              }).use);
             const clientWait = clientRetryAfterSeconds(
               pool.secondsUntilAvailable(model),
               fallbackServes,
