@@ -322,7 +322,18 @@ export class SpillPlanner {
   }
 
   /** Whether this request's session belongs on the fallback lane (judged even when not enforcing). */
-  judge(model: string | undefined, sessionId: string, body?: unknown, priorityHeader?: unknown): boolean {
+  judge(
+    model: string | undefined,
+    sessionId: string,
+    body?: unknown,
+    priorityHeader?: unknown,
+    /** The request carries Claude Code's auto-mode safeguards pair
+     *  (proxy/safeguards.ts): only Anthropic can classify it, so the planner
+     *  must never send it to the fallback. The session itself is left alone —
+     *  this request simply does not move it out. */
+    safeguards = false,
+  ): boolean {
+    if (safeguards) return false;
     if (!this.config.enabled || !this.spilling || this.target === null) return false;
     const cls = spillClassOf(model, body, priorityHeader);
     const now = this.now();
@@ -352,8 +363,8 @@ export class SpillPlanner {
   }
 
   /** `judge`, but true only when the planner may act on it. */
-  shouldSpill(model: string | undefined, sessionId: string, body?: unknown, priorityHeader?: unknown): boolean {
-    return this.judge(model, sessionId, body, priorityHeader) && this.config.enforce;
+  shouldSpill(model: string | undefined, sessionId: string, body?: unknown, priorityHeader?: unknown, safeguards = false): boolean {
+    return this.judge(model, sessionId, body, priorityHeader, safeguards) && this.config.enforce;
   }
 
   /**
