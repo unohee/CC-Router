@@ -2065,6 +2065,65 @@ describe("mountMessagesCrossProviderRoute", () => {
         expect(onFallback).not.toHaveBeenCalled();
       });
     });
+    it("hands a planned spill to OpenGateway when Ollama does not answer", async () => {
+      // The chain's last provider must know the planner's lane: with Ollama's
+      // credit spent (or its own 429), a planned spill that fell through to
+      // OpenGateway used to judge "anthropic-available" and drop back onto the
+      // pool the planner was sparing.
+      const app = express();
+      let ogModel: string | undefined;
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => true,
+        getOpenAIAccount: () => null,
+        ollamaFallback: {
+          config: {
+            baseUrl: "http://ollama.invalid", apiKeyEnv: "K", minWaitSeconds: 0, model: "glm:cloud",
+            tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+          },
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          // Ollama refuses: the chain then asks OpenGateway.
+          fetchImpl: (async () => {
+            throw new Error("ollama down");
+          }) as unknown as typeof fetch,
+          plannedSpill: () => true,
+        },
+        opengatewayFallback: {
+          config: {
+            baseUrl: "http://og.invalid", apiKeyEnv: "K", minWaitSeconds: 0, model: "og-model",
+            tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+          },
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          // Also a planner lane, as server.ts now wires it.
+          plannedSpill: () => true,
+          fetchImpl: (async (_url: string, init: { body?: string }) => {
+            ogModel = JSON.parse(String(init.body ?? "{}")).model;
+            return new Response(JSON.stringify({
+              id: "og1", type: "message", role: "assistant", model: "og-model",
+              content: [{ type: "text", text: "from opengateway" }],
+              stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+            }), { status: 200, headers: { "content-type": "application/json" } });
+          }) as unknown as typeof fetch,
+        },
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-claude-code-session-id": "sess-spill-og" },
+          body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+        });
+        // The client's own model name is echoed back; what proves OpenGateway
+        // answered is the text, and that the Anthropic middleware never ran.
+        expect(await res.json()).toMatchObject({ content: [{ type: "text", text: "from opengateway" }] });
+      });
+      expect(ogModel).toBe("og-model");
+    });
   });
 
   describe("auto-mode safeguards: Anthropic accounts only", () => {

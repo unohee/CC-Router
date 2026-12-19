@@ -325,8 +325,13 @@ export function simulate(sc: Scenario, policy: PolicyName, opts: { timeline?: bo
       let want: Provider;
       if (!anyUsable) want = chain();
       else if (fallbackUp("ollama", t) && decide(ollamaCfg, true, true).use) want = "ollama";
+      // Ollama refused a planned spill: the chain falls through to OpenGateway
+      // with the same planner lane, as routes/messages-cross-route.ts now does.
+      else if (fallbackUp("opengateway", t) && decide(ogCfg, true, true).use) want = "opengateway";
       else want = "claude";
-      if (want === "ollama" && anyUsable) res.spilled += amount;
+      // Both fallbacks take spill traffic when the pool could still serve:
+      // OpenGateway is the last provider that keeps a planned session off Claude.
+      if ((want === "ollama" || want === "opengateway") && anyUsable) res.spilled += amount;
 
       if (sess.last !== null && want !== "unserved" && want !== sess.last) {
         res.switches++;

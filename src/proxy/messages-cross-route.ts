@@ -726,8 +726,8 @@ export function mountMessagesCrossProviderRoute(
   };
   const decideOllama = (m: string, e: number | null, safeguards: boolean, r?: { sessionId: string; body: unknown; priority: unknown }) =>
     decideWith(ollama, opts.onOllamaSkip, m, e, safeguards, r);
-  const decideOpenGateway = (m: string, e: number | null, safeguards: boolean) =>
-    decideWith(opengateway, opts.onOpenGatewaySkip, m, e, safeguards);
+  const decideOpenGateway = (m: string, e: number | null, safeguards: boolean, r?: { sessionId: string; body: unknown; priority: unknown }) =>
+    decideWith(opengateway, opts.onOpenGatewaySkip, m, e, safeguards, r);
 
   // count_tokens is answered locally while requests are going to Ollama:
   // Ollama does not implement it (404; a known bug can hang the daemon on it),
@@ -1132,7 +1132,15 @@ export function mountMessagesCrossProviderRoute(
       // OpenGateway behind it when Ollama does not answer.
       const plannedOllama = (m: string, e: number | null) =>
         decideOllama(m, e, safeguards, { sessionId, body: req.body, priority: req.headers[PRIORITY_HEADER] });
-      const openGatewayOnly = (m: string, e: number | null) => decideOpenGateway(m, e, safeguards);
+      // OpenGateway stands behind Ollama in this chain, so it must accept the
+      // same spill traffic: when Ollama refuses a planned spill (credit spent,
+      // or its own 429 for too many concurrent requests), the session is still
+      // meant to be off Claude, and OpenGateway is the last provider that can
+      // hold it there. Without the planner's lane it judged
+      // "anthropic-available" and dropped the request back onto a pool the
+      // planner had already decided to spare.
+      const openGatewayOnly = (m: string, e: number | null) =>
+        decideOpenGateway(m, e, safeguards, { sessionId, body: req.body, priority: req.headers[PRIORITY_HEADER] });
       const tryOllama = async (): Promise<boolean> =>
         (await tryFallback(ollama, plannedOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"))
         || (await tryFallback(opengateway, openGatewayOnly, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"));

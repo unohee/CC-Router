@@ -1552,6 +1552,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         poolWaitSeconds: (model?: string) => pool.secondsUntilAvailable(model),
         apiKey: () => readOllamaApiKey(opengatewayConfig),
         timeoutMs: proxyRequestTimeoutMs,
+        // The same planned lane Ollama gets. OpenGateway is the last provider in
+        // the chain, so a spill Ollama could not take (credit spent, or its own
+        // 429) must land here rather than back on the pool the planner was
+        // trying to spare.
+        plannedSpill: (model, sessionId, body, priority, safeguards) =>
+          spillPlanner.shouldSpill(model, sessionId, body, priority, safeguards),
       },
     } : {}),
     onOpenGatewaySkip: (reason) => {
