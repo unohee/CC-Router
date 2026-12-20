@@ -317,6 +317,19 @@ export interface ProxyConfig {
    *  Claude seat is blocked. Same shape as ollamaFallback; tried after it.
    *  `tierMap.frontier` answers Fable/Mythos-class requests. */
   opengatewayFallback?: OllamaFallbackConfig;
+  /** OpenRouter (Anthropic-compatible /v1/messages) as a low-cost lane for the
+   *  Sonnet and Haiku tiers, tried after OpenGateway. Same shape as
+   *  ollamaFallback plus `providers`: the OpenRouter providers to pin, in
+   *  order (default ["Fireworks","ModelRun"], measured 2026-12-20 for cache
+   *  cost). The provider is pinned per session so the prompt cache survives
+   *  the conversation. Only `tierMap.sonnet` and `tierMap.haiku` are honoured;
+   *  opus and frontier stay on Claude and the earlier fallbacks. */
+  openrouterFallback?: OllamaFallbackConfig & {
+    providers?: string[];
+    /** Refuse to move to another provider when the pinned one is unavailable,
+     *  instead of answering from a provider whose cache is cold. Default true. */
+    allowFallbacks?: boolean;
+  };
   /** Router-defined cap on the Codex 5h quota window (providers/openai/five-hour-budget.ts). Opt-in. */
   codexFiveHourBudget?: CodexFiveHourBudgetConfig;
   /** How an upstream 429 reaches the client. "retryable" (default) withholds the

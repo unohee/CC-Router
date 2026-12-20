@@ -3,6 +3,7 @@ import { createServer } from "http";
 import express from "express";
 import { ReadableStream } from "stream/web";
 import { mountMessagesCrossProviderRoute } from "../proxy/messages-cross-route.js";
+import { resolveOpenRouterFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import type { OpenAIResponsesRequest } from "../protocol/openai-responses-types.js";
 import type { SessionTarget } from "../proxy/session-router.js";
 
@@ -2123,6 +2124,99 @@ describe("mountMessagesCrossProviderRoute", () => {
         expect(await res.json()).toMatchObject({ content: [{ type: "text", text: "from opengateway" }] });
       });
       expect(ogModel).toBe("og-model");
+    });
+
+    it("answers a planned Sonnet spill from OpenRouter and pins the provider per session", async () => {
+      // The lane's value rests on the provider pin: a fresh provider each turn
+      // re-bills the whole prompt prefix, which measured 8x the cost of one
+      // that keeps the cache. The first answer must also teach the pin which
+      // provider served, so the next request asks for that one first.
+      const app = express();
+      const bodies: Array<Record<string, unknown>> = [];
+      const served: Array<{ sessionId?: string; provider?: string }> = [];
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => true,
+        getOpenAIAccount: () => null,
+        openrouterFallback: {
+          config: {
+            baseUrl: "http://or.invalid", apiKeyEnv: "K", minWaitSeconds: 0,
+            model: "deepseek/deepseek-v4.1-flash-1214",
+            tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false,
+            autoTierMap: false, spill: null,
+          },
+          providers: ["Fireworks", "ModelRun"],
+          allowFallbacks: true,
+          providerFor: sessionId => (sessionId === "sess-or" ? "ModelRun" : null),
+          onServed: (sessionId, provider) => served.push({ sessionId, provider }),
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          plannedSpill: () => true,
+          fetchImpl: (async (_url: string, init: { body?: string }) => {
+            bodies.push(JSON.parse(String(init.body ?? "{}")));
+            const body = bodies[bodies.length - 1];
+            return new Response(JSON.stringify({
+              id: "or1", type: "message", role: "assistant", model: String(body["model"]),
+              provider: "ModelRun",
+              content: [{ type: "text", text: "from openrouter" }],
+              stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+            }), { status: 200, headers: { "content-type": "application/json" } });
+          }) as unknown as typeof fetch,
+        },
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-claude-code-session-id": "sess-or" },
+          body: JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+        });
+        expect(await res.json()).toMatchObject({ content: [{ type: "text", text: "from openrouter" }] });
+      });
+
+      // The pinned provider leads the order; the configured backups follow it
+      // but are not repeated.
+      expect(bodies[0]["provider"]).toEqual({ order: ["ModelRun", "Fireworks"], allow_fallbacks: true });
+      expect(bodies[0]["model"]).toBe("deepseek/deepseek-v4.1-flash-1214");
+      expect(served).toEqual([{ sessionId: "sess-or", provider: "ModelRun" }]);
+    });
+
+    it("never sends an Opus request to the OpenRouter lane", async () => {
+      const app = express();
+      const fetchImpl = vi.fn();
+      // The resolver is what keeps Opus off the lane; build the route config
+      // the way server.ts does, so this test covers the real path.
+      const resolved = resolveOpenRouterFallbackConfig({
+        enabled: true, model: "cheap", tierMap: { opus: "cheap-opus" },
+      })!;
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => true,
+        getOpenAIAccount: () => null,
+        openrouterFallback: {
+          config: resolved,
+          providers: ["Fireworks"],
+          allowFallbacks: true,
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          plannedSpill: () => true,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        },
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-claude-code-session-id": "sess-opus" },
+          body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+        });
+        expect(await res.json()).toEqual({ servedBy: "anthropic" });
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
     });
   });
 

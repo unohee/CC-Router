@@ -4,10 +4,14 @@ import { SUGGESTED_TIER_MODELS } from "../protocol/model-ref.js";
 import { writeClaudeSettings, removeClaudeSettings, readClaudeProxySettings, setRetryWatchdog } from "../utils/claude-config.js";
 import { writeCodexRouterConfig } from "../utils/codex-config.js";
 import { readConfig, writeConfig, generateProxySecret, getThrottleConfig } from "../config/manager.js";
-import { resolveOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
+import { resolveOllamaFallbackConfig, resolveOpenRouterFallbackConfig } from "../providers/ollama/fallback-policy.js";
+
 import { DEFAULT_THROTTLE } from "../proxy/throttle.js";
 import { PROXY_PORT, CLAUDE_SETTINGS_PATH } from "../config/paths.js";
 import { buildModelRoutingUpdate } from "../protocol/model-routing-config.js";
+
+/** Model the low-cost lane asks for unless configured otherwise (measured 2026-12-20). */
+const OPENROUTER_DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1214";
 
 export function registerConfigure(program: Command): void {
   program
@@ -27,6 +31,10 @@ export function registerConfigure(program: Command): void {
     .option("--disable-auto-update", "Disable automatic updates for the proxy")
     .option("--enable-fallback", "Enable automatic fallback to OpenAI when all Claude accounts are exhausted")
     .option("--disable-fallback", "Disable automatic cross-provider fallback")
+    .option("--enable-openrouter-fallback", "Answer Sonnet and Haiku requests from OpenRouter (low-cost lane; key read from $OPENROUTER_API_KEY)")
+    .option("--disable-openrouter-fallback", "Disable the OpenRouter lane (default)")
+    .option("--openrouter-model <model>", "OpenRouter model the lane asks for (default deepseek/deepseek-v4.1-flash-1214)")
+    .option("--openrouter-providers <list>", "Comma-separated OpenRouter providers to pin, tried in order (default Fireworks,ModelRun)")
     .option("--enable-ollama-fallback", "Answer from Ollama when every Claude account is blocked for longer than --ollama-min-wait")
     .option("--disable-ollama-fallback", "Disable the Ollama fallback (default)")
     .option("--ollama-model <model>", "Ollama model the fallback asks for (e.g. a :cloud model)")
@@ -65,6 +73,10 @@ export function registerConfigure(program: Command): void {
       disableSessionAffinity?: boolean;
       enableModelTiers?: boolean;
       disableModelTiers?: boolean;
+      enableOpenrouterFallback?: boolean;
+      disableOpenrouterFallback?: boolean;
+      openrouterModel?: string;
+      openrouterProviders?: string;
       enableOllamaFallback?: boolean;
       disableOllamaFallback?: boolean;
       ollamaModel?: string;
@@ -319,6 +331,51 @@ export function registerConfigure(program: Command): void {
             console.log(chalk.gray(`  Under a service manager (systemd, launchd) set it in the service's environment,`));
             console.log(chalk.gray(`  not just your shell. /cc-router/health reports ollamaFallback.keyPresent.`));
           }
+        }
+        console.log(chalk.gray("  Restart cc-router for the change to take effect."));
+        return;
+      }
+
+      if (opts.enableOpenrouterFallback || opts.disableOpenrouterFallback
+          || opts.openrouterModel !== undefined || opts.openrouterProviders !== undefined) {
+        const cfg = readConfig();
+        const next = {
+          ...(cfg.openrouterFallback ?? {
+            enabled: false,
+            model: OPENROUTER_DEFAULT_MODEL,
+          }),
+        };
+        if (opts.openrouterModel !== undefined) {
+          const model = opts.openrouterModel.trim();
+          if (!model) {
+            console.error(chalk.red("--openrouter-model must not be empty"));
+            process.exit(1);
+          }
+          next.model = model;
+        }
+        if (opts.openrouterProviders !== undefined) {
+          const providers = String(opts.openrouterProviders).split(",").map(s => s.trim()).filter(Boolean);
+          if (providers.length === 0) {
+            console.error(chalk.red("--openrouter-providers needs at least one provider name"));
+            process.exit(1);
+          }
+          next.providers = providers;
+        }
+        if (opts.enableOpenrouterFallback) next.enabled = true;
+        if (opts.disableOpenrouterFallback) next.enabled = false;
+        writeConfig({ ...cfg, openrouterFallback: next });
+
+        const resolved = resolveOpenRouterFallbackConfig(next);
+        if (!resolved) {
+          console.log(chalk.green(opts.disableOpenrouterFallback
+            ? "✓ OpenRouter lane disabled."
+            : "✓ OpenRouter lane settings saved (lane is disabled)."));
+        } else {
+          console.log(chalk.green("✓ OpenRouter lane enabled."));
+          console.log(chalk.gray(`  Sonnet and Haiku requests may be answered by ${resolved.model} via ${resolved.baseUrl};`));
+          console.log(chalk.gray(`  providers pinned in order: ${resolved.providers.join(" → ")} (per-session, so the prompt cache holds).`));
+          console.log(chalk.gray("  The key is read from $OPENROUTER_API_KEY in cc-router's environment;"));
+          console.log(chalk.gray("  /cc-router/health reports openrouterFallback.keyPresent, never the key."));
         }
         console.log(chalk.gray("  Restart cc-router for the change to take effect."));
         return;

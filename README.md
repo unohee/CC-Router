@@ -650,6 +650,46 @@ A large session (200K+ tokens) pinned to the refusing account is held for at mos
 
 ---
 
+## OpenRouter low-cost lane (opt-in)
+
+A cheaper second opinion for the **Sonnet and Haiku** tiers. When the spill or
+blocked-pool logic already decided a request should leave Claude, OpenRouter is
+tried after Ollama and OpenGateway, with one of the open models instead of a
+Claude seat. Opus and Fable/Mythos requests never reach this lane: the resolver
+sets `onlyTiers: ["sonnet", "haiku"]` and the decision refuses anything else
+with `tier-not-allowed`, whatever `model` or `tierMap` say.
+
+```bash
+# The key is read from $OPENROUTER_API_KEY in cc-router's environment.
+cc-router configure --enable-openrouter-fallback
+cc-router configure --openrouter-model deepseek/deepseek-v4.1-flash-1214
+cc-router configure --openrouter-providers Fireworks,ModelRun
+cc-router configure --disable-openrouter-fallback
+```
+
+- **The provider is pinned per session.** OpenRouter keeps a conversation on one
+  provider only under its default routing; `sort: "price"` on every request
+  would move the session between providers and re-bill the whole prompt prefix
+  cold. Measured on a ~110K-token prefix (2026-12-20): a warm provider billed
+  $0.0000125–0.0011 per cached turn, while a cold one re-billed about $0.0099.
+  The router asks for the session's pinned provider first and the configured
+  backups after it, then remembers whichever provider answered.
+- **`Fireworks` first.** Pinned to Fireworks, OpenRouter serves
+  `service_tier: "flex"` and does not bill cache reads: a five-turn
+  conversation over a 110K prefix cost $0.000063 there, against $0.000587 on
+  ModelRun (the backup) and $0.0011 on Wafer. Flex is idle-capacity service, so
+  `allow_fallbacks` (default on) lets a refusal move to the next provider at the
+  cost of a cold prefix.
+- **The default model is `deepseek/deepseek-v4.1-flash-1214`** — Artificial
+  Analysis intelligence 38, engineering 41, coding_agent 49 (Haiku 5.5: 34/39/30,
+  Sonnet 5.5: 52/55/56). Cheaper open models score far lower and are not used.
+- `/cc-router/health` reports `openrouterFallback` (`providers`, `lastProvider`,
+  `pinnedSessions`, `requests`, `errors`, `lastSkipReason`, `keyPresent`, never
+  the key). Usage appears in the history under provider `openrouter`.
+- `openrouterFallback.allowFallbacks: false` in `config.json` refuses to leave
+  the pinned provider; the request then falls back to the earlier providers'
+  behaviour instead of paying for a cold prefix elsewhere.
+
 ## Fallback to Ollama (opt-in)
 
 When every Claude account is blocked **and** the earliest reset is further away than `minWaitSeconds` (default 900), CC-Router can answer `/v1/messages` from an Anthropic-compatible Ollama endpoint instead of a 429. Closer resets keep the 429 above, so a short wait never swaps the model. The decision is made per request with no session pin: the first request after an account frees up goes back to Claude.

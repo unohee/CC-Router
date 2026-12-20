@@ -44,7 +44,8 @@ import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, g
 const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, openGatewaySample, DAY_MS, HOUR_MS } from "./usage-history.js";
-import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOpenRouterFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { pinnedProviderFor, rememberPinnedProvider, prunePins } from "../providers/openrouter/pin.js";
 import { createOpenGatewayCreditsMonitor } from "../providers/opengateway/credits.js";
 import { createOllamaQuotaMonitor } from "../providers/ollama/cloud-quota.js";
 import { OllamaDailyBudget, budgetBalanceOf, resolveOllamaDailyBudgetConfig } from "../providers/ollama/daily-budget.js";
@@ -467,6 +468,31 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         apiKey: () => readOllamaApiKey(opengatewayConfig),
       })
     : null;
+
+  // OpenRouter low-cost lane — opt-in, null unless enabled. Tried after
+  // OpenGateway, and only for the Sonnet and Haiku tiers (its resolver drops
+  // the rest). The provider that answers a session is pinned so the prompt
+  // cache follows the conversation instead of being re-billed cold.
+  const openrouterConfig = resolveOpenRouterFallbackConfig(initialConfig.openrouterFallback);
+  if (openrouterConfig) {
+    if (!openrouterConfig.model) {
+      console.warn(chalk.yellow("⚠ OpenRouter fallback is enabled but no model is set — it will stay inactive."));
+    } else if (!readOllamaApiKey(openrouterConfig)) {
+      console.warn(chalk.yellow(`⚠ OpenRouter fallback: ${openrouterConfig.apiKeyEnv} is not set — it will stay inactive.`));
+    } else {
+      console.log(chalk.gray(`  OpenRouter fallback: ${openrouterConfig.model} via ${openrouterConfig.baseUrl} (providers: ${openrouterConfig.providers.join(" → ")}, sonnet/haiku only)`));
+    }
+  }
+  const openRouterPins = new Map<string, string>();
+  const openrouterStatus = {
+    serving: false,
+    lastServedAt: null as number | null,
+    requests: 0,
+    errors: 0,
+    lastProvider: null as string | null,
+    lastSkipReason: null as string | null,
+    lastSkipAt: null as number | null,
+  };
   const opengatewayStatus = {
     serving: false,
     lastServedAt: null as number | null,
@@ -1075,6 +1101,25 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // buffer for the window, not the 50 rows above, which a busy pool fills in
       // under a minute.
       severity: computeSeverity(accountViews, stats.getLogsSince(Date.now() - BURST_WINDOW_MS), Date.now()),
+      openrouterFallback: openrouterConfig
+        ? {
+          model: openrouterConfig.model || null,
+          tierMap: openrouterConfig.tierMap,
+          baseUrl: openrouterConfig.baseUrl,
+          providers: openrouterConfig.providers,
+          allowFallbacks: openrouterConfig.allowFallbacks,
+          keyPresent: Boolean(readOllamaApiKey(openrouterConfig)),
+          ...ollamaReadiness(openrouterConfig),
+          serving: openrouterStatus.serving,
+          lastServedAt: openrouterStatus.lastServedAt,
+          lastProvider: openrouterStatus.lastProvider,
+          pinnedSessions: openRouterPins.size,
+          requests: openrouterStatus.requests,
+          errors: openrouterStatus.errors,
+          lastSkipReason: openrouterStatus.lastSkipReason,
+          lastSkipAt: openrouterStatus.lastSkipAt,
+        }
+        : null,
       opengatewayFallback: opengatewayConfig
         ? {
           model: opengatewayConfig.model || null,
@@ -1560,6 +1605,59 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
           spillPlanner.shouldSpill(model, sessionId, body, priority, safeguards),
       },
     } : {}),
+    ...(openrouterConfig ? {
+      openrouterFallback: {
+        config: openrouterConfig,
+        providers: openrouterConfig.providers,
+        allowFallbacks: openrouterConfig.allowFallbacks,
+        providerFor: (sessionId?: string) => pinnedProviderFor(sessionId, openRouterPins),
+        onServed: (sessionId?: string, provider?: string) => {
+          rememberPinnedProvider(sessionId, provider, openRouterPins);
+          prunePins(openRouterPins);
+          if (provider) openrouterStatus.lastProvider = provider;
+        },
+        poolWaitSeconds: (model?: string) => pool.secondsUntilAvailable(model),
+        apiKey: () => readOllamaApiKey(openrouterConfig),
+        timeoutMs: proxyRequestTimeoutMs,
+        plannedSpill: (model, sessionId, body, priority, safeguards) =>
+          spillPlanner.shouldSpill(model, sessionId, body, priority, safeguards),
+      },
+    } : {}),
+    onOpenRouterSkip: (reason) => {
+      openrouterStatus.lastSkipReason = reason;
+      openrouterStatus.lastSkipAt = Date.now();
+    },
+    onOpenRouterFallback: ({ upstreamModel, poolWaitSeconds, usage, failedAfterStart, clientClosed, provider, ...activity }) => {
+      if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
+        input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
+      }), "fallback");
+      openrouterStatus.serving = true;
+      openrouterStatus.requests++;
+      openrouterStatus.lastServedAt = Date.now();
+      console.log(chalk.cyan(`⇄ OPENROUTER → ${upstreamModel}`) + chalk.gray(` via ${provider ?? "?"} (Anthropic blocked for ${poolWaitSeconds}s)`));
+      if (usage) {
+        stats.totalInputTokens += usage.input_tokens;
+        stats.totalOutputTokens += usage.output_tokens;
+        stats.totalCacheReadTokens += usage.cache_read_input_tokens ?? 0;
+        const sample = openGatewaySample(usage, upstreamModel, Date.now());
+        if (sample) usageHistory.record(sample);
+      }
+      if (failedAfterStart) {
+        stats.totalErrors++;
+        openrouterStatus.errors++;
+      }
+      const msg = `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by OpenRouter (${upstreamModel} via ${provider ?? "?"})`;
+      stats.addLog({
+        ts: Date.now(), accountId: "openrouter", model: upstreamModel,
+        type: failedAfterStart ? "error" : "route",
+        details: failedAfterStart ? `${msg} — upstream failed mid-response`
+          : clientClosed ? `${msg} — client disconnected` : msg,
+        inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens,
+        cacheReadTokens: usage?.cache_read_input_tokens,
+        ...(clientClosed ? { clientClosed: true } : {}),
+        ...activity,
+      });
+    },
     onOpenGatewaySkip: (reason) => {
       opengatewayStatus.lastSkipReason = reason;
       opengatewayStatus.lastSkipAt = Date.now();

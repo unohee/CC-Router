@@ -16,6 +16,7 @@ import { carriesSafeguards } from "./safeguards.js";
 import type { OllamaBudgetVerdict } from "../providers/ollama/daily-budget.js";
 import type { OllamaDecision, ResolvedOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import { forwardToOllama } from "../providers/ollama/transport.js";
+import { openRouterProviderRouting, providerFromResponse } from "../providers/openrouter/pin.js";
 import type { OllamaUsage } from "../providers/ollama/transport.js";
 import {
   decideMigration,
@@ -79,6 +80,8 @@ export type OllamaRouteInfo = OpenAIActivity & {
   /** The client hung up mid-response. Served, but neither a success nor an
    *  upstream error. */
   clientClosed?: boolean;
+  /** OpenRouter only: the provider that actually answered. */
+  provider?: string;
 };
 
 /** Present only when ProxyConfig.ollamaFallback is enabled. Absent, the
@@ -104,6 +107,21 @@ export interface OllamaFallbackRouteOptions {
   /** The spill planner put this session on the fallback lane. Asked only for
    *  /v1/messages, never for count_tokens. */
   plannedSpill?: (model: string, sessionId: string, body: unknown, priority: unknown, safeguards?: boolean) => boolean;
+}
+
+/**
+ * OpenRouter's low-cost lane: the Ollama fallback shape plus provider pinning.
+ *
+ * `providerFor` returns the provider this request must use — the one already
+ * holding the session's prompt cache, or the head of the configured order on a
+ * session's first request. `onServed` reports the provider OpenRouter actually
+ * used, so the rest of the session follows it.
+ */
+export interface OpenRouterFallbackRouteOptions extends OllamaFallbackRouteOptions {
+  providers: string[];
+  allowFallbacks: boolean;
+  providerFor?: (sessionId: string | undefined) => string | null;
+  onServed?: (sessionId: string | undefined, provider: string | undefined) => void;
 }
 
 export interface MessagesCrossProviderRouteOptions {
@@ -197,6 +215,29 @@ export interface MessagesCrossProviderRouteOptions {
   /** Fired after OpenGateway answered (or started answering) a request. */
   onOpenGatewayFallback?: (info: OllamaRouteInfo) => void;
   onOpenGatewaySkip?: (reason: string) => void;
+  /** OpenRouter low-cost lane for Sonnet/Haiku, tried after OpenGateway. */
+  openrouterFallback?: OpenRouterFallbackRouteOptions;
+  /** Fired after OpenRouter answered (or started answering) a request. */
+  onOpenRouterFallback?: (info: OllamaRouteInfo & { provider?: string }) => void;
+  onOpenRouterSkip?: (reason: string) => void;
+}
+
+/**
+ * The `provider` routing object for an OpenRouter request, or undefined for
+ * every other fallback. A session's provider is pinned first so its prompt
+ * cache survives the conversation; the configured order supplies the backups
+ * that `allow_fallbacks` may use.
+ */
+function extraBodyFor(
+  fb: OllamaFallbackRouteOptions,
+  sessionId: string | undefined,
+): Record<string, unknown> | undefined {
+  const or = fb as OpenRouterFallbackRouteOptions;
+  if (!Array.isArray(or.providers)) return undefined;
+  const pinned = or.providerFor?.(sessionId) ?? undefined;
+  const order = pinned ? [pinned, ...or.providers.filter(p => p !== pinned)] : or.providers;
+  const routing = openRouterProviderRouting(order, or.allowFallbacks !== false);
+  return routing ? { provider: routing } : undefined;
 }
 
 export type OpenAIUsage = BridgeUsage;
@@ -693,6 +734,7 @@ export function mountMessagesCrossProviderRoute(
   const fallbackAccounts = new Map<string, string>();
 
   const opengateway = opts.opengatewayFallback;
+  const openrouter = opts.openrouterFallback;
 
   const decideWith = (
     fb: OllamaFallbackRouteOptions | undefined,
@@ -728,6 +770,8 @@ export function mountMessagesCrossProviderRoute(
     decideWith(ollama, opts.onOllamaSkip, m, e, safeguards, r);
   const decideOpenGateway = (m: string, e: number | null, safeguards: boolean, r?: { sessionId: string; body: unknown; priority: unknown }) =>
     decideWith(opengateway, opts.onOpenGatewaySkip, m, e, safeguards, r);
+  const decideOpenRouter = (m: string, e: number | null, safeguards: boolean, r?: { sessionId: string; body: unknown; priority: unknown }) =>
+    decideWith(openrouter, opts.onOpenRouterSkip, m, e, safeguards, r);
 
   // count_tokens is answered locally while requests are going to Ollama:
   // Ollama does not implement it (404; a known bug can hang the daemon on it),
@@ -1107,8 +1151,11 @@ export function mountMessagesCrossProviderRoute(
           body: req.body as unknown as Record<string, unknown>,
           timeoutMs: fb.timeoutMs,
           fetchImpl: fb.fetchImpl,
+          extraBody: extraBodyFor(fb, sessionId),
         }, res);
         if (outcome.ok) {
+          const or = fb as OpenRouterFallbackRouteOptions;
+          if (Array.isArray(or.providers)) or.onServed?.(sessionId, outcome.provider);
           onFallback?.({
             upstreamModel: decision.model,
             poolWaitSeconds: decision.waitSeconds,
@@ -1117,6 +1164,7 @@ export function mountMessagesCrossProviderRoute(
             failedAfterStart: outcome.failedAfterStart,
             clientClosed: outcome.clientClosed,
             ...openAIActivity(req, res, startedAt, sessionId),
+            ...(outcome.provider ? { provider: outcome.provider } : {}),
           });
           return true;
         }
@@ -1141,14 +1189,21 @@ export function mountMessagesCrossProviderRoute(
       // planner had already decided to spare.
       const openGatewayOnly = (m: string, e: number | null) =>
         decideOpenGateway(m, e, safeguards, { sessionId, body: req.body, priority: req.headers[PRIORITY_HEADER] });
+      // OpenRouter is the low-cost lane: it takes the same spill traffic as the
+      // providers above, but only for the Sonnet and Haiku tiers (its resolver
+      // drops opus and frontier), and it pins a provider per session so the
+      // prompt cache survives the conversation.
+      const openRouterOnly = (m: string, e: number | null) =>
+        decideOpenRouter(m, e, safeguards, { sessionId, body: req.body, priority: req.headers[PRIORITY_HEADER] });
       const tryOllama = async (): Promise<boolean> =>
         (await tryFallback(ollama, plannedOllama, opts.onOllamaFallback, opts.onOllamaSkip, "ollama"))
-        || (await tryFallback(opengateway, openGatewayOnly, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"));
+        || (await tryFallback(opengateway, openGatewayOnly, opts.onOpenGatewayFallback, opts.onOpenGatewaySkip, "opengateway"))
+        || (await tryFallback(openrouter, openRouterOnly, opts.onOpenRouterFallback, opts.onOpenRouterSkip, "openrouter"));
       if (await tryOllama()) return;
       // A safeguards request is never retried on a fallback, so the in-router
       // failover keeps trying Anthropic accounts and relays the last refusal if
       // none can serve — the router's normal Anthropic-format 429/503.
-      if ((ollama || opengateway) && !safeguards) req._ccOllamaFailover = tryOllama;
+      if ((ollama || opengateway || openrouter) && !safeguards) req._ccOllamaFailover = tryOllama;
 
       next();
     },

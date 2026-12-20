@@ -1,5 +1,6 @@
 import type { Response as ExpressResponse } from "express";
 import type { OllamaEffort } from "../../config/manager.js";
+import { providerFromResponse } from "../openrouter/pin.js";
 
 /**
  * Sends an Anthropic Messages request to an Ollama endpoint and relays the
@@ -27,7 +28,7 @@ export type OllamaForwardOutcome =
    *  upstream failed or the stream ended without message_stop. `clientClosed`
    *  means the client hung up mid-response: the stream is cut, but that is the
    *  client's doing, not an upstream failure. */
-  | { ok: true; status: number; usage?: OllamaUsage; failedAfterStart?: true; clientClosed?: true }
+  | { ok: true; status: number; usage?: OllamaUsage; failedAfterStart?: true; clientClosed?: true; provider?: string }
   /** Nothing was written; the caller may still answer the client itself.
    *  `client_closed` means there is nobody left to answer. */
   | { ok: false; reason: "network" | "upstream_status" | "invalid_response" | "client_closed"; status?: number; detail: string };
@@ -48,6 +49,9 @@ export interface OllamaForwardOptions {
    *  streaming is never cut. */
   timeoutMs: number;
   fetchImpl?: typeof fetch;
+  /** Extra top-level fields to merge into the request body, e.g. OpenRouter's
+   *  `provider` routing object. Applied before the model is written. */
+  extraBody?: Record<string, unknown>;
 }
 
 /**
@@ -294,7 +298,7 @@ export async function forwardToOllama(
       upstream = await fetchImpl(`${opts.baseUrl}/v1/messages`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ ...applyOllamaEffort(opts.body, opts.effort), model: opts.upstreamModel }),
+        body: JSON.stringify({ ...applyOllamaEffort(opts.body, opts.effort), ...opts.extraBody, model: opts.upstreamModel }),
         signal,
       });
       idle.arm();
@@ -327,7 +331,10 @@ export async function forwardToOllama(
     }
     const { message, usage } = transformOllamaMessage(json, opts.publicModel);
     res.status(upstream.status).json(message);
-    return usage ? { ok: true, status: upstream.status, usage } : { ok: true, status: upstream.status };
+    // OpenRouter reports which provider answered; the caller pins the session
+    // to it so the prompt cache follows the rest of the conversation.
+    const provider = opts.extraBody ? providerFromResponse(json) : undefined;
+    return { ok: true, status: upstream.status, ...(usage ? { usage } : {}), ...(provider ? { provider } : {}) };
   } finally {
     idle.clear();
     res.off("close", onClose);

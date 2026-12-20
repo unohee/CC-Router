@@ -236,6 +236,25 @@ describe("accounts table", () => {
     expect(og({ status: "known", balanceUsd: 0 }).status).toMatchObject({ tone: "problem", text: "credits exhausted" });
     expect(og({ status: "unknown", reason: "HTTP 500" })).toMatchObject({ headline: null, meterText: "balance unavailable" });
   });
+
+  it("shows OpenRouter's lane with its provider order and pin", () => {
+    const or = (over: Record<string, unknown> = {}) => fallback(view(health([], {
+      openrouterFallback: {
+        model: "deepseek/deepseek-v4.1-flash-1214", ready: true, keyPresent: true,
+        providers: ["Fireworks", "ModelRun"], pinnedSessions: 3, lastProvider: "Fireworks", ...over,
+      },
+    })).rows[0]);
+    const row = or();
+    expect(row).toMatchObject({ id: "OpenRouter", provider: "deepseek/deepseek-v4.1-flash-1214", status: { text: "ready" } });
+    expect(row.meterText).toBe("pinned to Fireworks");
+    const notes = (row.notes ?? []).map(n => n.text);
+    expect(notes).toContain("providers: Fireworks → ModelRun");
+    expect(notes).toContain("3 sessions pinned");
+    expect(notes).toContain("Sonnet and Haiku only");
+    // No pin yet is a normal first-run state, not an error.
+    expect(or({ lastProvider: null, pinnedSessions: 0 }).meterText).toBe("no provider pinned yet");
+    expect(or({ keyPresent: false }).status.text).toBe("ready");
+  });
 });
 
 describe("weekly windows and old readings", () => {
