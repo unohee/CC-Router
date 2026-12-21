@@ -464,13 +464,20 @@ export class TokenPool {
     for (const a of this.accounts) clearExpiredCooldown(a, this.onCooldownExpired);
     const healthy = this.accounts.filter(a => a.healthy);
     if (healthy.length === 0) return 0;
+    // Walks getNext()'s tiers in the same order, so a positive value is exactly
+    // the wait getNext() throws and 0 exactly when it would hand out a seat.
+    const notBlocked = healthy.filter(a => !needsRelogin(a) && isNotBlocked(a, model) && !this.excludedFor(a, model));
+    if (notBlocked.some(a => isUsable(a) && !this.overageBlocked(a))) return 0;
     // A seat held back only because its plan quota is spent is not "waitable at
     // 0s": the client's next request would be refused again. Report its reset
-    // so the fallback decision sees a blocked pool.
-    const servable = (a: Account) => isNotBlocked(a, model) && !this.overageBlocked(a);
-    if (healthy.some(servable)) return 0;
-    const spent = healthy.filter(a => isNotBlocked(a, model) && this.overageBlocked(a));
+    // so the fallback decision sees a blocked pool. getNext() refuses here even
+    // when another seat is merely over its user cap (the cap bypass comes after),
+    // so that seat must not read as servable: it made the fallback answer
+    // "anthropic-will-serve" while the client got a bare 429.
+    const spent = notBlocked.filter(a => a.enabled && this.overageBlocked(a));
     if (spent.length > 0) return overageRetryAfter(spent, model);
+    if (notBlocked.some(a => !this.overageBlocked(a))) return 0;
+    if (healthy.some(a => this.canServeLastResort(a.id, model))) return 0;
     return blockedPoolRetryAfter(healthy, model);
   }
 

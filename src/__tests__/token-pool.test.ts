@@ -787,6 +787,33 @@ describe("TokenPool — overage (extra usage) credit", () => {
     expect(pool.secondsUntilAvailable("claude-sonnet-5-5")).toBeGreaterThan(3000);
   });
 
+  it("reports a blocked pool when the only other seat is over its user cap and the rest are spent", () => {
+    // Live 2026-12-21: three seats spent their weekly quota and the fourth sat
+    // over its own 5-hour cap. getNext() refuses (spent seats are checked before
+    // the cap bypass), so the pool wait must be positive: 0 here made the fallback
+    // read "anthropic-will-serve" and no provider answered, leaving a bare 429.
+    const capped = makeAccount("capped");
+    capped.sessionLimitPercent = 70;
+    capped.rateLimits = { ...capped.rateLimits, fiveHourUtil: 0.75, fiveHourReset: Math.floor(Date.now() / 1000) + 1800 };
+    const pool = new TokenPool([spent(), capped]);
+    expect(pool.hasAvailableAccount("claude-opus-5-5")).toBe(false);
+    let thrown: NoAvailableAccountError | undefined;
+    try { pool.getNext("claude-opus-5-5"); } catch (err) { thrown = err as NoAvailableAccountError; }
+    expect(thrown).toBeInstanceOf(NoAvailableAccountError);
+    const wait = pool.secondsUntilAvailable("claude-opus-5-5");
+    expect(wait).toBeGreaterThan(0);
+    expect(wait).toBe(thrown!.retryAfterSeconds);
+  });
+
+  it("still reports 0 for a seat over its user cap when no seat is spent", () => {
+    const capped = makeAccount("capped");
+    capped.sessionLimitPercent = 70;
+    capped.rateLimits = { ...capped.rateLimits, fiveHourUtil: 0.75 };
+    const pool = new TokenPool([capped]);
+    expect(pool.secondsUntilAvailable("claude-opus-5-5")).toBe(0);
+    expect(pool.getNext("claude-opus-5-5").id).toBe("capped");
+  });
+
   it("keeps a session off a spent seat and reports how long the block lasts", () => {
     const pool = new TokenPool([spent()]);
     expect(pool.canRetain("spent", "claude-sonnet-5-5")).toBe(false);
