@@ -257,6 +257,30 @@ describe("accounts table", () => {
   });
 });
 
+describe("OpenRouter lane credits", () => {
+  const or = (over: Record<string, unknown>) => fallback(view(health([], {
+    openrouterFallback: { model: "deepseek/x", ready: true, keyPresent: true, lastProvider: "Fireworks", ...over },
+  })).rows[0]);
+
+  it("shows what the lane can spend, and the key limit when it is the smaller figure", () => {
+    const row = or({ credits: { status: "known", availableUsd: 5, accountRemainingUsd: 20.9, keyRemainingUsd: 5, checkedAt: Date.now() - 60_000 } });
+    expect(row).toMatchObject({ headline: "$5.00 remaining", status: { text: "ready" } });
+    expect((row.notes ?? []).map(n => n.text)).toContain("key limit $5.00 (account $20.90)");
+  });
+
+  it("marks the lane exhausted when the router closed it on credit", () => {
+    const row = or({ ready: false, inactiveReason: "credits-exhausted", credits: { status: "known", availableUsd: 0.3 } });
+    expect(row.status).toMatchObject({ tone: "problem", text: "credits exhausted" });
+    expect(row.headline).toBe("$0.30 remaining");
+  });
+
+  it("says the balance is unavailable without closing the lane", () => {
+    const row = or({ credits: { status: "unavailable", reason: "HTTP 500" } });
+    expect(row).toMatchObject({ headline: null, status: { text: "ready" } });
+    expect((row.notes ?? []).map(n => n.text)).toContain("balance unavailable");
+  });
+});
+
 describe("weekly windows and old readings", () => {
   const noWeekly = (over: Record<string, unknown> = {}) => ({
     ...NO_LIMITS, status: "allowed", fiveHourUtil: 0.3, fiveHourReset: inMin(60), lastUpdated: Date.now(), ...over,

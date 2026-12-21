@@ -99,6 +99,8 @@ export interface OpenRouterView {
   lastProvider?: string | null;
   pinnedSessions?: number;
   providers?: string[];
+  /** What the lane can still spend: the smaller of the account balance and the key's limit. */
+  credits?: { status?: string; availableUsd?: number; accountRemainingUsd?: number; keyRemainingUsd?: number | null; checkedAt?: number; reason?: string };
 }
 
 export interface OllamaView {

@@ -182,6 +182,11 @@ function fallbackState(exhausted: boolean, f: { serving?: boolean; ready?: boole
 }
 
 function openRouterRow(f: OpenRouterView, ctx: Ctx): FallbackRow {
+  const c = f.credits;
+  const known = !!c && c.status === "known" && isNum(c.availableUsd);
+  // The router closes the lane at its reserve and reports credits-exhausted;
+  // the figure is shown either way so the reason is visible.
+  const empty = f.inactiveReason === "credits-exhausted";
   const notes: Note[] = [];
   if (f.providers && f.providers.length > 0) notes.push({ text: `providers: ${f.providers.join(" → ")}` });
   if (f.lastProvider) notes.push({ text: `last served by ${f.lastProvider}` });
@@ -189,18 +194,26 @@ function openRouterRow(f: OpenRouterView, ctx: Ctx): FallbackRow {
     notes.push({ text: `${f.pinnedSessions} session${f.pinnedSessions === 1 ? "" : "s"} pinned` });
   }
   notes.push({ text: "Sonnet and Haiku only" });
-  // No balance field: OpenRouter's credits are read through its own API and
-  // this lane reports health, not billing.
+  if (known) {
+    if (isNum(c!.accountRemainingUsd) && isNum(c!.keyRemainingUsd) && c!.keyRemainingUsd < c!.accountRemainingUsd) {
+      notes.push({ text: `key limit ${usd(c!.keyRemainingUsd)} (account ${usd(c!.accountRemainingUsd)})` });
+    }
+    if (c!.checkedAt) notes.push({ text: `checked ${ago(c!.checkedAt, ctx.now)}` });
+  } else if (c) {
+    notes.push({ text: "balance unavailable" });
+    if (c.reason) notes.push({ text: c.reason });
+  }
+  const pinned = f.lastProvider ? `pinned to ${f.lastProvider}` : "no provider pinned yet";
   return {
     kind: "fallback",
     key: "openrouter",
     id: "OpenRouter",
     provider: f.model || "fallback",
-    status: fallbackState(false, f),
+    status: fallbackState(empty, f),
     creditLabel: "Low-cost lane",
-    headline: null,
+    headline: known ? `${usd(c!.availableUsd as number)} remaining` : null,
     meter: null,
-    meterText: f.lastProvider ? `pinned to ${f.lastProvider}` : "no provider pinned yet",
+    meterText: known ? `${usd(c!.availableUsd as number)} remaining · ${pinned}` : pinned,
     notes,
     requests: num(f.requests),
     errors: num(f.errors),

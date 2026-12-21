@@ -47,6 +47,7 @@ import { usageHistory, openAISample, ollamaSample, openGatewaySample, DAY_MS, HO
 import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOpenRouterFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
 import { pinnedProviderFor, rememberPinnedProvider, prunePins } from "../providers/openrouter/pin.js";
 import { createOpenGatewayCreditsMonitor } from "../providers/opengateway/credits.js";
+import { createOpenRouterCreditsMonitor, creditsExhausted } from "../providers/openrouter/credits.js";
 import { createOllamaQuotaMonitor } from "../providers/ollama/cloud-quota.js";
 import { OllamaDailyBudget, budgetBalanceOf, resolveOllamaDailyBudgetConfig } from "../providers/ollama/daily-budget.js";
 
@@ -483,6 +484,18 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       console.log(chalk.gray(`  OpenRouter fallback: ${openrouterConfig.model} via ${openrouterConfig.baseUrl} (providers: ${openrouterConfig.providers.join(" → ")}, sonnet/haiku only)`));
     }
   }
+  // The lane's spendable balance. Unlike OpenGateway's, this one gates: at or
+  // under the reserve the lane refuses instead of earning a 402 mid-session.
+  const openrouterCredits = openrouterConfig
+    ? createOpenRouterCreditsMonitor({
+        baseUrl: openrouterConfig.baseUrl,
+        apiKey: () => readOllamaApiKey(openrouterConfig),
+      })
+    : null;
+  const openrouterCreditsSpent = (): boolean => {
+    const c = openrouterCredits?.snapshot();
+    return c !== undefined && creditsExhausted(c);
+  };
   const openRouterPins = new Map<string, string>();
   const openrouterStatus = {
     serving: false,
@@ -1109,7 +1122,13 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
           providers: openrouterConfig.providers,
           allowFallbacks: openrouterConfig.allowFallbacks,
           keyPresent: Boolean(readOllamaApiKey(openrouterConfig)),
-          ...ollamaReadiness(openrouterConfig),
+          credits: openrouterCredits?.snapshot() ?? null,
+          ...(() => {
+            const r = ollamaReadiness(openrouterConfig);
+            return r.ready && openrouterCreditsSpent()
+              ? { ready: false, inactiveReason: "credits-exhausted" as const }
+              : r;
+          })(),
           serving: openrouterStatus.serving,
           lastServedAt: openrouterStatus.lastServedAt,
           lastProvider: openrouterStatus.lastProvider,
@@ -1618,6 +1637,11 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         },
         poolWaitSeconds: (model?: string) => pool.secondsUntilAvailable(model),
         apiKey: () => readOllamaApiKey(openrouterConfig),
+        // Spent credit closes the lane through the policy's own budget gate, so
+        // the skip shows in health as reserve-exhausted and the chain moves on.
+        budget: () => openrouterCreditsSpent()
+          ? { allow: false, reason: "reserve-exhausted" as const, budgetUsd: null, spentUsd: 0, remainingUsd: 0, day: "" }
+          : null,
         timeoutMs: proxyRequestTimeoutMs,
         plannedSpill: (model, sessionId, body, priority, safeguards) =>
           spillPlanner.shouldSpill(model, sessionId, body, priority, safeguards),
@@ -2577,6 +2601,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     if (draining) return;
     draining = true;
     ollamaQuota?.stop();
+    openrouterCredits?.stop();
     console.log(chalk.yellow(`\n${why} — draining ${inFlight.current} request(s) in flight (limit ${Math.round(drainLimitMs / 1000)}s)`));
     // A handoff also waits for kept-alive connections to close, so clients
     // reconnect to the new worker rather than meet a reset socket. A stop has
