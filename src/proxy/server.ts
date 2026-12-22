@@ -9,7 +9,7 @@ import type { Request } from "express";
 import { TokenPool, EmptyPoolError, NoAvailableAccountError } from "./token-pool.js";
 import {
   recordRateLimitCooldown, parseRetryAfterSeconds, isBare429, bare429CooldownSeconds,
-  resetBare429Streak, DEFAULT_429_COOLDOWN_SECONDS,
+  resetBare429Streak, clearCooldownsAfterProbe, DEFAULT_429_COOLDOWN_SECONDS,
 } from "./model-cooldown.js";
 import { CompactAskGuard, expensiveMove } from "./session-migration.js";
 import { SessionContextTracker } from "./session-context-tracker.js";
@@ -1889,6 +1889,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         // A served request ends a bare-429 streak: the "consecutive" in the
         // escalating cooldown means refused again with nothing served between.
         if (status < 400) resetBare429Streak(account);
+        if (status < 400 && typeof (req as Request).headers[PROBE_ACCOUNT_HEADER] === "string" && clearCooldownsAfterProbe(account)) {
+          console.log(chalk.green(`  ${account.id}: probe answered — cooldown cleared`));
+        }
 
         // The first Anthropic answer after a stretch on Ollama closes it.
         if (status < 400 && opengatewayStatus.serving) opengatewayStatus.serving = false;

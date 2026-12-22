@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  parseRetryAfterSeconds, isBare429, bare429CooldownSeconds, resetBare429Streak,
+  parseRetryAfterSeconds, isBare429, bare429CooldownSeconds, resetBare429Streak, clearCooldownsAfterProbe, cooldownDeadline,
   BARE_429_BASE_SECONDS, BARE_429_MAX_SECONDS, BARE_429_STREAK_WINDOW_MS,
 } from "../proxy/model-cooldown.js";
 import { format429Diagnostic } from "../proxy/logger.js";
@@ -162,5 +162,20 @@ describe("format429Diagnostic", () => {
     expect(line).not.toContain("\n");
     expect(line).not.toContain("\u0007");
     expect(line.length).toBeLessThan(400);
+  });
+});
+
+describe("clearCooldownsAfterProbe", () => {
+  it("drops the account-wide and the per-model cooldowns and says it did", () => {
+    const a = makeAccount();
+    a.coolingUntil = Date.now() + 98_000_000;
+    a.modelCooldowns = { opus: Date.now() + 5_000_000 };
+    expect(clearCooldownsAfterProbe(a)).toBe(true);
+    expect(cooldownDeadline(a, "claude-opus-5-5")).toBe(0);
+    expect(cooldownDeadline(a)).toBe(0);
+  });
+
+  it("reports nothing cleared for a seat that was not cooling", () => {
+    expect(clearCooldownsAfterProbe(makeAccount())).toBe(false);
   });
 });
