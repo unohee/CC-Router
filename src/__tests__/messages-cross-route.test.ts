@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createServer } from "http";
 import express from "express";
 import { ReadableStream } from "stream/web";
-import { mountMessagesCrossProviderRoute } from "../proxy/messages-cross-route.js";
+import { mountMessagesCrossProviderRoute, PROBE_ACCOUNT_HEADER } from "../proxy/messages-cross-route.js";
 import { resolveOpenRouterFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import type { OpenAIResponsesRequest } from "../protocol/openai-responses-types.js";
 import type { SessionTarget } from "../proxy/session-router.js";
@@ -2217,6 +2217,76 @@ describe("mountMessagesCrossProviderRoute", () => {
         expect(await res.json()).toEqual({ servedBy: "anthropic" });
       });
       expect(fetchImpl).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("quota probe", () => {
+    async function withServer(app: express.Express, fn: (url: string) => Promise<void>) {
+      const server = createServer(app);
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("server did not bind to a TCP port");
+      try {
+        await fn(`http://127.0.0.1:${address.port}`);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+      }
+    }
+    const post = (url: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+      fetch(`${url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+    const blockedOllama = (fetchImpl: unknown) => ({
+      config: {
+        baseUrl: "http://ollama.invalid", apiKeyEnv: "K", minWaitSeconds: 0, model: "glm:cloud",
+        tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+      },
+      poolWaitSeconds: () => 7200,
+      apiKey: () => "k",
+      timeoutMs: 1_000,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    it("reaches the named seat instead of the fallback, so a blocked pool can be probed", async () => {
+      const app = express();
+      const fetchImpl = vi.fn();
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: false,
+        hasAvailableAnthropicAccount: () => false,
+        getOpenAIAccount: () => null,
+        ollamaFallback: blockedOllama(fetchImpl),
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (url) => {
+        const res = await post(url, {
+          model: "claude-haiku-5-5", max_tokens: 1, messages: [{ role: "user", content: "hi" }],
+        }, { [PROBE_ACCOUNT_HEADER]: "rigel" });
+        expect(await res.json()).toEqual({ servedBy: "anthropic" });
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("still falls back for an ordinary request to the same blocked pool", async () => {
+      const app = express();
+      const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+        id: "m", type: "message", role: "assistant", model: "glm:cloud", content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: false,
+        hasAvailableAnthropicAccount: () => false,
+        getOpenAIAccount: () => null,
+        ollamaFallback: blockedOllama(fetchImpl),
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (url) => {
+        await post(url, { model: "claude-haiku-5-5", max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
+      });
+      expect(fetchImpl).toHaveBeenCalled();
     });
   });
 

@@ -38,10 +38,9 @@ import { computeSupply, costWeighted, demandProfile, forecastDemand, type Demand
 import { SpillPlanner, type PlannerSeat } from "./spill-planner.js";
 import { hasClaudeCodeIdentity } from "./client-identity.js";
 import { FailoverCounters, isFailoverStatus, readCapped, reasonOfStatus, relayResponse, type FailoverOutcome, type FailoverState, type StoredRefusal } from "./failover.js";
+import { PROBE_ACCOUNT_HEADER } from "./messages-cross-route.js";
 import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, governedWeeklyPace } from "./demand-governor.js";
 
-/** Names one Anthropic seat to send a single request to (quota refresh probe). */
-const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, openGatewaySample, DAY_MS, HOUR_MS } from "./usage-history.js";
 import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOpenRouterFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";

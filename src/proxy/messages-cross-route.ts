@@ -31,6 +31,9 @@ import type { ModelRoutingConfig } from "../protocol/model-ref.js";
 import type { SessionTarget } from "./session-router.js";
 import type { TierModels } from "../providers/tier-matching.js";
 
+/** Names one Anthropic seat to send a single request to (quota refresh probe). */
+export const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
+
 declare module "express-serve-static-core" {
   interface Request {
     _ccRawBody?: Buffer;
@@ -846,6 +849,15 @@ export function mountMessagesCrossProviderRoute(
       // yields to this.
       const safeguards = carriesSafeguards(req.headers, req.body);
       req._ccSafeguards = safeguards;
+
+      // A probe names one seat so its quota headers refresh (server.ts). It must
+      // reach that seat: answered by a fallback instead, a blocked pool could
+      // never be probed back to life, and its stale readings would outlive a
+      // reset the provider already made.
+      if (route.provider === "anthropic_subscription" && typeof req.headers[PROBE_ACCOUNT_HEADER] === "string") {
+        next();
+        return;
+      }
 
       if (route.provider === "openai_subscription") {
         if (safeguards) {
