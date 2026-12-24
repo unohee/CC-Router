@@ -171,6 +171,60 @@ describe("SpillPlanner", () => {
     expect(p.shouldSpill("claude-sonnet-5-5", "s")).toBe(true);
   });
 
+  it("starts under 70% of the forecast and stops at 80%", () => {
+    // 1000 of demand before the only reset, so share = remaining / 1000.
+    let remaining = 840;
+    const p = new SpillPlanner(resolveSpillPlannerConfig({ enabled: true, enforce: true }), {
+      now: () => NOW,
+      seats: () => [{ id: "seat-1", remaining, resetAt: NOW + 10 * H, weekly: 1e6 }],
+      forecast: flat(100),
+    });
+    const at = (r: number) => { remaining = r; p.update(); return p.snapshot().spilling; };
+    expect(at(840)).toBe(false); // short, but far from the wall: the seats still serve
+    expect(at(700)).toBe(false);
+    expect(at(690)).toBe(true);
+    expect(at(790)).toBe(true); // hysteresis
+    expect(at(800)).toBe(false);
+  });
+
+  /** Claude spends 10/h against a target of 50/h, with these sessions on the fallback. */
+  function withParked(rates: Record<string, [model: string, perHour: number]>, movesPerMinute = 2) {
+    let now = NOW;
+    const p = new SpillPlanner(resolveSpillPlannerConfig({ enabled: true, enforce: true, movesPerMinute }), {
+      now: () => now,
+      seats: () => [{ id: "seat-1", remaining: 500, resetAt: NOW + 10 * H, weekly: 1e6 }],
+      forecast: flat(100),
+    });
+    p.update();
+    // One observation of rate/3 reads as `rate` an hour (20-minute decay constant).
+    p.observe("on-claude", "claude-opus-5-5", 10 / 3, "claude");
+    for (const [id, [model, perHour]] of Object.entries(rates)) p.observe(id, model, perHour / 3, "fallback");
+    return { p, advance: (ms: number) => { now += ms; } };
+  }
+
+  it("brings back the sessions that fit when the first in line does not", () => {
+    const { p } = withParked({ big: ["claude-opus-5-5", 90], mid: ["claude-sonnet-5-5", 20], small: ["claude-haiku-5-5", 5] });
+    p.update();
+    const s = p.snapshot();
+    expect(s.sessions).toMatchObject({ opus: { fallback: 1 }, sonnet: { claude: 1, fallback: 0 }, haiku: { claude: 1, fallback: 0 } });
+    expect(s.moves.toClaude).toBe(2);
+    expect(s.claudePerHour).toBeLessThanOrEqual(s.targetPerHour! * 0.9);
+  });
+
+  it("fills Claude to the band's lower edge, not to the target", () => {
+    // Room to the target is 40/h, to the lower edge 35/h.
+    const { p } = withParked({ s: ["claude-sonnet-5-5", 38] });
+    p.update();
+    expect(p.snapshot().sessions.sonnet).toEqual({ claude: 0, fallback: 1 });
+  });
+
+  it("does not spend the move budget on a session it skips", () => {
+    const { p } = withParked({ big: ["claude-opus-5-5", 90], mid: ["claude-sonnet-5-5", 20], small: ["claude-haiku-5-5", 5] }, 1);
+    p.update();
+    // The one move goes to the most important session that fits.
+    expect(p.snapshot().sessions).toMatchObject({ sonnet: { claude: 1 }, haiku: { claude: 0, fallback: 1 } });
+  });
+
   it("observe-only judges but never spills", () => {
     const { p, advance } = planner({ remaining: 500, perHour: 100, enforce: false });
     p.update();

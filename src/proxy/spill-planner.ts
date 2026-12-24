@@ -30,8 +30,9 @@
  * planner moves the session of the most expendable class (haiku and anything
  * marked low, then sonnet, then opus; frontier is protected by default) with
  * the largest recent spend, so one switch moves the most. Under the target it
- * brings sessions back, most important class first. A session stays where it
- * was put: its prompt cache lives there, and a switch rewrites the prefix.
+ * brings sessions back, most important class first, passing over any too busy
+ * for the room left. A session stays where it was put: its prompt cache lives
+ * there, and a switch rewrites the prefix.
  * A session the fallback could not take (too large, provider down, budget
  * spent) is held on Claude for a while instead of being moved again.
  */
@@ -155,19 +156,25 @@ export interface SpillPlannerConfig {
   /** ... and stops once they hold at least this much. */
   stopAbove: number;
   /** Sessions move to the fallback while Claude spends over target x (1 + band),
-   *  and back while it spends under target x (1 - band). */
+   *  and back while that keeps it under target x (1 - band). */
   band: number;
   /** At most this many sessions move per minute, either way. */
   movesPerMinute: number;
 }
 
+/**
+ * Spilling starts late on purpose. Starting at 0.95 sent sessions away while
+ * every seat was still open, spent the fallback's credit days before the wall
+ * it was for, and spilled for nothing whenever the forecast ran high. Starting
+ * at 0.7 protects frontier and the pool about as well (docs/fallback/simulation.md).
+ */
 export const DEFAULT_SPILL_PLANNER: SpillPlannerConfig = {
   enabled: false,
   enforce: false,
   protect: ["frontier"],
   horizonHours: 168,
-  startBelow: 0.95,
-  stopAbove: 0.98,
+  startBelow: 0.7,
+  stopAbove: 0.8,
   band: 0.1,
   movesPerMinute: 2,
 };
@@ -301,18 +308,29 @@ export class SpillPlanner {
         this.moveOut(s);
         claude -= decayed(s.rate, s.at, now);
       }
-    } else if (claude < this.target * (1 - band)) {
+    } else if (claude < this.returnLine()) {
       const back = live
         .filter(s => s.lane === "fallback")
         .sort((a, b) => order(b.cls) - order(a.cls) || decayed(a.rate, a.at, now) - decayed(b.rate, b.at, now));
       for (const s of back) {
         const r = decayed(s.rate, s.at, now);
-        if (budget-- <= 0 || claude + r > this.target) break;
+        if (budget <= 0) break;
+        // Too busy for the room left: pass over it, so one large session does
+        // not keep every smaller one off Claude while the target goes unused.
+        // The room ends at the band's lower edge, not at the target: filled to
+        // the target, the next busy minute sends a session straight back out.
+        if (claude + r > this.returnLine()) continue;
+        budget--;
         s.lane = "claude";
         this.moves.toClaude++;
         claude += r;
       }
     }
+  }
+
+  /** Claude spend up to which sessions are brought back; no limit while not spilling. */
+  private returnLine(): number {
+    return this.target === null ? Infinity : this.target * (1 - this.config.band);
   }
 
   private moveOut(s: TrackedSession): void {
