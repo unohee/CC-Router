@@ -78,6 +78,20 @@ export interface SharePlan {
   reason: string;
 }
 
+/**
+ * A seat as the planner may spend it: the operator's `weeklyLimitPercent` holds
+ * part of the week back, now and after every reset. Counting that part as
+ * supply promised quota the pool then refuses to serve. Unknown stays unknown.
+ */
+export function cappedSeat(
+  remaining: number | null, weekly: number | null, limitPercent: number,
+): Pick<PlannerSeat, "remaining" | "weekly"> {
+  const cap = Math.min(100, Math.max(0, limitPercent)) / 100;
+  if (cap === 1) return { remaining, weekly };
+  if (weekly === null) return { remaining: null, weekly: null };
+  return { remaining: remaining === null ? null : Math.max(0, remaining - weekly * (1 - cap)), weekly: weekly * cap };
+}
+
 /** Pure. See the header: min over every reset of supply-before-it over demand-until-it. */
 export function claudeShare(input: ShareInput): SharePlan {
   const { now } = input;

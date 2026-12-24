@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  SpillPlanner, claudeShare, resolveSpillPlannerConfig, spillClassOf, WEEK_MS, type PlannerSeat,
+  SpillPlanner, cappedSeat, claudeShare, resolveSpillPlannerConfig, spillClassOf, WEEK_MS, type PlannerSeat,
 } from "../proxy/spill-planner.js";
 import { decideOllamaFallback, type ResolvedOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
 
@@ -44,6 +44,25 @@ describe("claudeShare", () => {
     const seats: PlannerSeat[] = [{ id: "seat-1", remaining: 10, resetAt: NOW + 2 * WEEK_MS, weekly: 1000 }];
     expect(claudeShare({ now: NOW, seats, forecast: flat(1), horizonMs: 5 * H }).share).toBe(1);
     expect(claudeShare({ now: NOW, seats, forecast: flat(1), horizonMs: 20 * H }).share).toBeCloseTo(0.5);
+  });
+});
+
+describe("cappedSeat", () => {
+  it("counts only what the operator's weekly cap lets the router spend", () => {
+    // 1000 a week, 47% used, capped at 70%: 230 left to spend, 700 a week after the reset.
+    const s = cappedSeat(530, 1000, 70);
+    expect(s.weekly).toBeCloseTo(700);
+    expect(s.remaining).toBeCloseTo(230);
+  });
+  it("leaves nothing on a seat already past its cap, and an uncapped seat alone", () => {
+    expect(cappedSeat(200, 1000, 70).remaining).toBe(0);
+    expect(cappedSeat(530, 1000, 100)).toEqual({ remaining: 530, weekly: 1000 });
+  });
+  it("keeps what is unknown unknown", () => {
+    expect(cappedSeat(null, 1000, 70)).toEqual({ remaining: null, weekly: 700 });
+    // Without the seat's size the capped-off part cannot be told either.
+    expect(cappedSeat(530, null, 70)).toEqual({ remaining: null, weekly: null });
+    expect(cappedSeat(530, null, 100)).toEqual({ remaining: 530, weekly: null });
   });
 });
 

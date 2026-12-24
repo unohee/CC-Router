@@ -35,7 +35,7 @@ import { restoreAccountState, snapshotAccountState } from "../config/account-sta
 import { quotaHistory, quotaHistoryView, parseQuotaDays, strandedSeats } from "./quota-history.js";
 import { extractRateLimits } from "./rate-limit-headers.js";
 import { computeSupply, costWeighted, demandProfile, forecastDemand, type DemandProfile, type PoolSupply } from "./supply-model.js";
-import { SpillPlanner, type PlannerSeat } from "./spill-planner.js";
+import { SpillPlanner, cappedSeat, type PlannerSeat } from "./spill-planner.js";
 import { hasClaudeCodeIdentity } from "./client-identity.js";
 import { FailoverCounters, isFailoverStatus, readCapped, reasonOfStatus, relayResponse, type FailoverOutcome, type FailoverState, type StoredRefusal } from "./failover.js";
 import { PROBE_ACCOUNT_HEADER } from "./messages-cross-route.js";
@@ -579,9 +579,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         const weekly = sizes?.get(a.id)?.tokensPerWeek ?? (perPct !== null ? perPct * 100 : null);
         return {
           id: a.id,
-          remaining: sup?.sevenDay.remaining ?? null,
+          ...cappedSeat(sup?.sevenDay.remaining ?? null, weekly, a.weeklyLimitPercent),
           resetAt: a.rateLimits.sevenDayReset > 0 ? a.rateLimits.sevenDayReset * 1000 : null,
-          weekly,
         };
       });
     },
