@@ -19,7 +19,7 @@ import { loadAccounts, loadOpenAIAccounts, saveOpenAIAccounts, accountsFileExist
 import { admissionLimit, createThrottleGate } from "./throttle.js";
 import { isShortRequest } from "./short-request.js";
 import type { ThrottleGate } from "./throttle.js";
-import { logOllamaFallback, logOllamaTransition } from "./logger.js";
+import { fallbackReason, logOllamaFallback, logOllamaTransition } from "./logger.js";
 import { logRoute, logError, logStartup, logFallback, logOpenAIRoute, logSessionRepin, logSessionOutgrewCodex, logSessionMove, logSessionCompaction, logSessionReassign, log429Diagnostic, logBlockedClient, logThrottleWait } from "./logger.js";
 import { stats } from "./stats.js";
 import { readBuildInfo } from "./build-info.js";
@@ -43,7 +43,7 @@ import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, g
 
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, openGatewaySample, DAY_MS, HOUR_MS } from "./usage-history.js";
-import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOpenRouterFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOpenRouterFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback, type SpillCause } from "../providers/ollama/fallback-policy.js";
 import { pinnedProviderFor, rememberPinnedProvider, prunePins } from "../providers/openrouter/pin.js";
 import { createOpenGatewayCreditsMonitor } from "../providers/opengateway/credits.js";
 import { createOpenRouterCreditsMonitor, creditsExhausted } from "../providers/openrouter/credits.js";
@@ -594,6 +594,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       const bal = latestBalance();
       return bal === null || bal.spendableUsd > 0;
     },
+  });
+  /** Why a fallback answered, for every fallback provider's log line. */
+  const whyFallback = (spillCause: SpillCause | undefined, poolWaitSeconds: number): string => fallbackReason({
+    spillCause, poolWaitSeconds,
+    poolUtil: governedSpill(ollamaConfig?.spill ?? null, governor.applied, governor.config)?.poolUtil,
+    share: spillPlanner.snapshot().plan?.share,
   });
   onAnthropicSpend = (sessionId, model, spend) => spillPlanner.observe(sessionId, model, spend, "claude");
   const spillPlannerTick = (): void => {
@@ -1649,14 +1655,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       openrouterStatus.lastSkipReason = reason;
       openrouterStatus.lastSkipAt = Date.now();
     },
-    onOpenRouterFallback: ({ upstreamModel, poolWaitSeconds, usage, failedAfterStart, clientClosed, provider, ...activity }) => {
+    onOpenRouterFallback: ({ upstreamModel, poolWaitSeconds, spill: _spill, spillCause, usage, failedAfterStart, clientClosed, provider, ...activity }) => {
       if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
         input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
       }), "fallback");
+      const why = whyFallback(spillCause, poolWaitSeconds);
       openrouterStatus.serving = true;
       openrouterStatus.requests++;
       openrouterStatus.lastServedAt = Date.now();
-      console.log(chalk.cyan(`⇄ OPENROUTER → ${upstreamModel}`) + chalk.gray(` via ${provider ?? "?"} (Anthropic blocked for ${poolWaitSeconds}s)`));
+      console.log(chalk.cyan(`⇄ OPENROUTER → ${upstreamModel}`) + chalk.gray(` via ${provider ?? "?"} (${why})`));
       if (usage) {
         stats.totalInputTokens += usage.input_tokens;
         stats.totalOutputTokens += usage.output_tokens;
@@ -1668,7 +1675,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         stats.totalErrors++;
         openrouterStatus.errors++;
       }
-      const msg = `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by OpenRouter (${upstreamModel} via ${provider ?? "?"})`;
+      const msg = `${why} — answered by OpenRouter (${upstreamModel} via ${provider ?? "?"})`;
       stats.addLog({
         ts: Date.now(), accountId: "openrouter", model: upstreamModel,
         type: failedAfterStart ? "error" : "route",
@@ -1684,14 +1691,15 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       opengatewayStatus.lastSkipReason = reason;
       opengatewayStatus.lastSkipAt = Date.now();
     },
-    onOpenGatewayFallback: ({ upstreamModel, poolWaitSeconds, usage, failedAfterStart, clientClosed, ...activity }) => {
+    onOpenGatewayFallback: ({ upstreamModel, poolWaitSeconds, spill: _spill, spillCause, usage, failedAfterStart, clientClosed, ...activity }) => {
       if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
         input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
       }), "fallback");
+      const why = whyFallback(spillCause, poolWaitSeconds);
       opengatewayStatus.serving = true;
       opengatewayStatus.requests++;
       opengatewayStatus.lastServedAt = Date.now();
-      console.log(chalk.magenta(`⇄ OPENGATEWAY → ${upstreamModel}`) + chalk.gray(` (Anthropic blocked for ${poolWaitSeconds}s)`));
+      console.log(chalk.magenta(`⇄ OPENGATEWAY → ${upstreamModel}`) + chalk.gray(` (${why})`));
       if (usage) {
         stats.totalInputTokens += usage.input_tokens;
         stats.totalOutputTokens += usage.output_tokens;
@@ -1703,7 +1711,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         stats.totalErrors++;
         opengatewayStatus.errors++;
       }
-      const msg = `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by OpenGateway (${upstreamModel})`;
+      const msg = `${why} — answered by OpenGateway (${upstreamModel})`;
       stats.addLog({
         ts: Date.now(), accountId: "opengateway", model: upstreamModel,
         type: failedAfterStart ? "error" : "route",
@@ -1740,7 +1748,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       ollamaStatus.lastSkipReason = reason;
       ollamaStatus.lastSkipAt = Date.now();
     },
-    onOllamaFallback: ({ upstreamModel, poolWaitSeconds, spill, usage, failedAfterStart, clientClosed, ...activity }) => {
+    onOllamaFallback: ({ upstreamModel, poolWaitSeconds, spill, spillCause, usage, failedAfterStart, clientClosed, ...activity }) => {
       if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
         input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
       }), "fallback");
@@ -1754,8 +1762,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // A completed response is where the provider will have spent its credit:
       // fold the balance drop since the last reading into today's budget.
       ollamaBudget?.observe(latestBalance());
-      logOllamaFallback(upstreamModel, poolWaitSeconds,
-        spill ? "— spill (pool 5h tight)" : failedAfterStart ? "— failed mid-response" : clientClosed ? "— client disconnected" : undefined);
+      const why = whyFallback(spillCause, poolWaitSeconds);
+      logOllamaFallback(upstreamModel, why,
+        failedAfterStart ? "— failed mid-response" : clientClosed ? "— client disconnected" : undefined);
       // Its own provider in the history, and never an Anthropic account's
       // counters: these tokens were not spent on any Claude subscription.
       if (usage) {
@@ -1769,9 +1778,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         stats.totalErrors++;
         ollamaStatus.errors++;
       }
-      const msg = spill
-        ? `spilled to Ollama (pool 5h ≥ ${Math.round((ollamaConfig?.spill?.poolUtil ?? 0) * 100)}%) — answered by ${upstreamModel}`
-        : `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by Ollama (${upstreamModel})`;
+      const msg = `${why} — answered by Ollama (${upstreamModel})`;
       stats.addLog({
         ts: Date.now(), accountId: "ollama", model: upstreamModel,
         type: failedAfterStart ? "error" : "route",

@@ -2073,7 +2073,9 @@ describe("mountMessagesCrossProviderRoute", () => {
       // pool the planner was sparing.
       const app = express();
       let ogModel: string | undefined;
+      const served: unknown[] = [];
       mountMessagesCrossProviderRoute(app, {
+        onOpenGatewayFallback: info => { served.push({ spill: info.spill, spillCause: info.spillCause }); },
         crossProviderFallback: true,
         hasAvailableAnthropicAccount: () => true,
         getOpenAIAccount: () => null,
@@ -2124,6 +2126,8 @@ describe("mountMessagesCrossProviderRoute", () => {
         expect(await res.json()).toMatchObject({ content: [{ type: "text", text: "from opengateway" }] });
       });
       expect(ogModel).toBe("og-model");
+      // The log line's reason comes from here: a planned spill, not a blocked pool.
+      expect(served).toEqual([{ spill: true, spillCause: "planner" }]);
     });
 
     it("answers a planned Sonnet spill from OpenRouter and pins the provider per session", async () => {

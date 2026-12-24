@@ -283,8 +283,12 @@ export type OllamaSkipReason =
   | "no-api-key"
   | "tier-not-allowed";
 
+/** Why a request was spilled while Anthropic could still serve: the pool's
+ *  5-hour headroom is nearly gone, or the spill planner holds the week's quota. */
+export type SpillCause = "pool-5h" | "planner";
+
 export type OllamaDecision =
-  | { use: true; model: string; waitSeconds: number; effort?: OllamaEffort; spill?: true }
+  | { use: true; model: string; waitSeconds: number; effort?: OllamaEffort; spill?: true; spillCause?: SpillCause }
   | { use: false; reason: OllamaSkipReason; detail?: string };
 
 export interface OllamaDecisionInput {
@@ -349,18 +353,18 @@ export function decideOllamaFallback(input: OllamaDecisionInput): OllamaDecision
   // the tiers the operator listed go to Ollama now instead of after the 429; or
   // the spill planner put the session on the fallback lane ahead of the wall.
   // Everything below except the wait checks still applies to a spilled request.
-  let spilled = false;
+  let spillCause: SpillCause | null = null;
   if (input.anthropicAvailable()) {
     const tier = spillTierOf(input.claudeModel);
     const tight = !!config.spill && !!tier && config.spill.tiers.includes(tier) && input.poolTight?.() === true;
     if (!tight && input.plannedSpill?.() !== true) {
       return { use: false, reason: "anthropic-available" };
     }
-    spilled = true;
+    spillCause = tight ? "pool-5h" : "planner";
   }
 
-  const wait = spilled ? 0 : input.poolWaitSeconds();
-  if (!spilled) {
+  const wait = spillCause ? 0 : input.poolWaitSeconds();
+  if (!spillCause) {
     // getNext() still hands out a busy or over-cap account, so Anthropic answers
     // this request in degraded form; Ollama must not pre-empt that.
     if (wait <= 0) return { use: false, reason: "anthropic-will-serve" };
@@ -396,6 +400,6 @@ export function decideOllamaFallback(input: OllamaDecisionInput): OllamaDecision
     model: ollamaModelFor(input.claudeModel, config, input.matchedTiers?.()),
     waitSeconds: wait,
     ...(effort ? { effort } : {}),
-    ...(spilled ? { spill: true as const } : {}),
+    ...(spillCause ? { spill: true as const, spillCause } : {}),
   };
 }

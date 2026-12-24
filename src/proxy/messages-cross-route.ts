@@ -14,7 +14,7 @@ import { decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
 import { PRIORITY_HEADER } from "./demand-governor.js";
 import { carriesSafeguards } from "./safeguards.js";
 import type { OllamaBudgetVerdict } from "../providers/ollama/daily-budget.js";
-import type { OllamaDecision, ResolvedOllamaFallbackConfig } from "../providers/ollama/fallback-policy.js";
+import type { OllamaDecision, ResolvedOllamaFallbackConfig, SpillCause } from "../providers/ollama/fallback-policy.js";
 import { forwardToOllama } from "../providers/ollama/transport.js";
 import { openRouterProviderRouting, providerFromResponse } from "../providers/openrouter/pin.js";
 import type { OllamaUsage } from "../providers/ollama/transport.js";
@@ -78,6 +78,8 @@ export type OllamaRouteInfo = OpenAIActivity & {
   poolWaitSeconds: number;
   /** Answered from Ollama while Anthropic could still serve (spill). */
   spill?: boolean;
+  /** With `spill`: which rule sent it. */
+  spillCause?: SpillCause;
   usage?: OllamaUsage;
   failedAfterStart?: boolean;
   /** The client hung up mid-response. Served, but neither a success nor an
@@ -1171,7 +1173,7 @@ export function mountMessagesCrossProviderRoute(
           onFallback?.({
             upstreamModel: decision.model,
             poolWaitSeconds: decision.waitSeconds,
-            ...(decision.spill ? { spill: true } : {}),
+            ...(decision.spill ? { spill: true, spillCause: decision.spillCause } : {}),
             usage: outcome.usage,
             failedAfterStart: outcome.failedAfterStart,
             clientClosed: outcome.clientClosed,

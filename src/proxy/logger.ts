@@ -1,5 +1,6 @@
 import chalk from "chalk";
 import { CODEX_SESSION_CEILING } from "../providers/openai/context-limits.js";
+import type { SpillCause } from "../providers/ollama/fallback-policy.js";
 
 // Lines carry no time of their own: the running router stamps every line it
 // prints with the date and time (see log-stamp.ts), so a stamp here would be a
@@ -221,11 +222,30 @@ export function logBlockedClient(pattern: string, userAgent: string | undefined,
   );
 }
 
-/** A request answered by the Ollama fallback. */
-export function logOllamaFallback(model: string, poolWaitSeconds: number, note?: string): void {
+/**
+ * Why a fallback provider answered, in the words every fallback log line uses.
+ * A spill happens while the seats still serve, so it must never read as a
+ * blocked pool, nor a planned spill as a tight 5-hour window.
+ */
+export function fallbackReason(r: {
+  spillCause?: SpillCause;
+  poolWaitSeconds: number;
+  /** The 5-hour spill line in force (0..1). */
+  poolUtil?: number | null;
+  /** The planner's share: how much of the forecast the seats hold (0..1). */
+  share?: number | null;
+}): string {
+  const pct = (v: number) => `${Math.round(v * 100)}%`;
+  if (r.spillCause === "planner") return `spill planner${r.share == null ? "" : ` (seats hold ${pct(r.share)} of the forecast)`}`;
+  if (r.spillCause === "pool-5h") return `spill, pool 5h ${r.poolUtil == null ? "tight" : `≥ ${pct(r.poolUtil)}`}`;
+  return `all Anthropic accounts blocked for ${r.poolWaitSeconds}s`;
+}
+
+/** A request answered by the Ollama fallback; `reason` from `fallbackReason`. */
+export function logOllamaFallback(model: string, reason: string, note?: string): void {
   console.log(
     chalk.magenta(`⇄ OLLAMA → ${model}`) +
-    chalk.gray(` (Anthropic blocked for ${poolWaitSeconds}s)`) +
+    chalk.gray(` (${reason})`) +
     (note ? chalk.yellow(` ${note}`) : "")
   );
 }

@@ -162,6 +162,16 @@ describe("spill: answering from Ollama before the pool is empty", () => {
     expect(decideOllamaFallback(spillInput({ claudeModel: "claude-sonnet-4-6" }))).toMatchObject({ use: true, spill: true });
   });
 
+  it("says which rule spilled, the tight 5-hour pool before the planner", () => {
+    const haiku = { claudeModel: "claude-haiku-4-5" };
+    expect(decideOllamaFallback(spillInput(haiku))).toMatchObject({ spillCause: "pool-5h" });
+    expect(decideOllamaFallback(spillInput({ ...haiku, plannedSpill: () => true }))).toMatchObject({ spillCause: "pool-5h" });
+    expect(decideOllamaFallback(spillInput({ ...haiku, poolTight: () => false, plannedSpill: () => true })))
+      .toMatchObject({ spill: true, spillCause: "planner" });
+    expect(decideOllamaFallback(spillInput({ ...haiku, anthropicAvailable: () => false, poolWaitSeconds: () => 7200 })))
+      .not.toHaveProperty("spillCause");
+  });
+
   it("never spills opus unless listed, nor when the pool has room, nor without the config", () => {
     expect(decideOllamaFallback(spillInput({ claudeModel: "claude-opus-4-1" }))).toEqual({ use: false, reason: "anthropic-available" });
     expect(decideOllamaFallback(spillInput({ poolTight: () => false }))).toEqual({ use: false, reason: "anthropic-available" });

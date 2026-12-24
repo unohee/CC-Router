@@ -244,6 +244,8 @@ interface TrackedSession {
 const RATE_TAU_MS = 20 * MIN_MS;
 /** A session not seen for this long is forgotten. */
 const SESSION_IDLE_MS = 60 * MIN_MS;
+/** Fallback-lane sessions named in the snapshot. */
+const WAITING_SHOWN = 10;
 /** How long a session the fallback refused stays on Claude. */
 const HOLD_MS = 30 * MIN_MS;
 
@@ -264,6 +266,10 @@ export interface SpillPlannerSnapshot {
   fallbackPerHour: number;
   /** Sessions on each lane, by class. */
   sessions: Record<SpillClass, { claude: number; fallback: number }>;
+  /** The busiest sessions on the fallback lane: id prefix, class, recent spend
+   *  an hour, and whether it fits the room left on Claude. While Claude is
+   *  under target, one that does not fit is why it stays away. */
+  waiting: Array<{ session: string; cls: SpillClass; perHour: number; fits: boolean }>;
   /** Sessions moved either way since start. */
   moves: { toFallback: number; toClaude: number };
   updatedAt: number | null;
@@ -428,6 +434,15 @@ export class SpillPlanner {
     const now = this.now();
     const sessions = Object.fromEntries(SPILL_ORDER.map(c => [c, { claude: 0, fallback: 0 }])) as SpillPlannerSnapshot["sessions"];
     for (const s of this.sessions.values()) sessions[s.cls][s.lane]++;
+    const claudePerHour = this.laneRate("claude", now);
+    const waiting = [...this.sessions]
+      .filter(([, s]) => s.lane === "fallback")
+      .map(([id, s]) => {
+        const perHour = decayed(s.rate, s.at, now);
+        return { session: id.slice(0, 8), cls: s.cls, perHour, fits: claudePerHour + perHour <= this.returnLine() };
+      })
+      .sort((a, b) => b.perHour - a.perHour)
+      .slice(0, WAITING_SHOWN);
     return {
       enabled: this.config.enabled,
       enforce: this.config.enforce,
@@ -436,9 +451,10 @@ export class SpillPlanner {
       fallbackReady: this.fallbackReady,
       plan: this.plan,
       targetPerHour: this.target,
-      claudePerHour: this.laneRate("claude", now),
+      claudePerHour,
       fallbackPerHour: this.laneRate("fallback", now),
       sessions,
+      waiting,
       moves: { ...this.moves },
       updatedAt: this.updatedAt,
     };

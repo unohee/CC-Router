@@ -244,6 +244,14 @@ describe("SpillPlanner", () => {
     expect(p.snapshot().sessions).toMatchObject({ sonnet: { claude: 1 }, haiku: { claude: 0, fallback: 1 } });
   });
 
+  it("names the sessions waiting on the fallback and whether each fits the room", () => {
+    const { p } = withParked({ "big-session-id": ["claude-opus-5-5", 90], small: ["claude-haiku-5-5", 5] });
+    expect(p.snapshot().waiting).toEqual([
+      { session: "big-sess", cls: "opus", perHour: expect.closeTo(90), fits: false },
+      { session: "small", cls: "haiku", perHour: expect.closeTo(5), fits: true },
+    ]);
+  });
+
   it("observe-only judges but never spills", () => {
     const { p, advance } = planner({ remaining: 500, perHour: 100, enforce: false });
     p.update();

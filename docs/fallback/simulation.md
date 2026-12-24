@@ -117,5 +117,6 @@ Optional: `protect` (default `["frontier"]`), `horizonHours` (168),
 which spilling starts and stops), `band` (0.1), `movesPerMinute` (2).
 `/cc-router/health` reports the planner under `spillPlanner`: the binding
 reset, the Claude spend target against the actual, sessions per lane and
-class, and moves. A seat counts as supply only up to its
+class, moves, and `waiting`: the busiest sessions on the fallback and whether
+each fits the room left on Claude. A seat counts as supply only up to its
 account's `weeklyLimitPercent`.
