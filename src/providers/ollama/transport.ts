@@ -14,6 +14,9 @@ import { providerFromResponse } from "../openrouter/pin.js";
  * history, and Anthropic rejects unsigned thinking once the session returns to
  * it. They are therefore stripped, and the remaining block indices renumbered
  * so they stay contiguous from 0.
+ *
+ * The one part of the history Ollama does not ignore is Anthropic's server
+ * tool blocks, which it can answer with a 500; see flattenServerToolBlocks.
  */
 
 export interface OllamaUsage {
@@ -49,6 +52,8 @@ export interface OllamaForwardOptions {
    *  streaming is never cut. */
   timeoutMs: number;
   fetchImpl?: typeof fetch;
+  /** Send server tool blocks as plain text (flattenServerToolBlocks). */
+  flattenServerTools?: boolean;
   /** Extra top-level fields to merge into the request body, e.g. OpenRouter's
    *  `provider` routing object. Applied before the model is written. */
   extraBody?: Record<string, unknown>;
@@ -83,6 +88,53 @@ export function applyOllamaEffort(body: Record<string, unknown>, effort: OllamaE
     budget_tokens: Math.max(1024, Math.min(16_384, (maxTokens ?? 32_000) - 1)),
   };
   return { ...body, thinking, output_config: { ...outputConfig, effort } };
+}
+
+/** A server tool's result as readable text, without the opaque encrypted fields. */
+function serverResultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (isRecord(content) && typeof content["text"] === "string") return content["text"];
+  return JSON.stringify(content, (key, value) => key.startsWith("encrypted_") ? undefined : value) ?? "";
+}
+
+/**
+ * Rewrites Anthropic's server tool calls and their results in the history as
+ * text blocks. Ollama Cloud answers 500 to a `server_tool_use` it cannot run
+ * (any `advisor` call, measured on ergo:cloud 2026-12-28), so every session
+ * that had consulted the advisor failed on this lane. Text keeps what the tool
+ * said in the conversation. The rewrite depends only on the block, so the
+ * upstream prompt prefix stays the same from one turn to the next.
+ *
+ * Client tool calls (`tool_use`, `tool_result`) are left alone, and a body with
+ * no server tool blocks is returned as is.
+ */
+export function flattenServerToolBlocks(body: Record<string, unknown>): Record<string, unknown> {
+  const messages = body["messages"];
+  if (!Array.isArray(messages)) return body;
+  const serverCalls = new Set<unknown>();
+  let changed = false;
+
+  const asText = (block: Record<string, unknown>, text: string) => {
+    changed = true;
+    return { type: "text", text, ...(block["cache_control"] ? { cache_control: block["cache_control"] } : {}) };
+  };
+  const rewrite = (block: unknown): unknown => {
+    if (!isRecord(block)) return block;
+    const type = String(block["type"]);
+    if (type === "server_tool_use") {
+      serverCalls.add(block["id"]);
+      return asText(block, `[server tool ${String(block["name"])} called with ${JSON.stringify(block["input"] ?? {})}]`);
+    }
+    if (type.endsWith("_tool_result") && serverCalls.has(block["tool_use_id"])) {
+      return asText(block, `[${type}] ${serverResultText(block["content"])}`);
+    }
+    return block;
+  };
+
+  const rewritten = messages.map(message => isRecord(message) && Array.isArray(message["content"])
+    ? { ...message, content: message["content"].map(rewrite) }
+    : message);
+  return changed ? { ...body, messages: rewritten } : body;
 }
 
 const STRIPPED_BLOCK_TYPES = new Set(["thinking", "redacted_thinking"]);
@@ -295,10 +347,11 @@ export async function forwardToOllama(
     let upstream: globalThis.Response;
     try {
       idle.arm();
+      const body = opts.flattenServerTools ? flattenServerToolBlocks(opts.body) : opts.body;
       upstream = await fetchImpl(`${opts.baseUrl}/v1/messages`, {
         method: "POST",
         headers,
-        body: JSON.stringify({ ...applyOllamaEffort(opts.body, opts.effort), ...opts.extraBody, model: opts.upstreamModel }),
+        body: JSON.stringify({ ...applyOllamaEffort(body, opts.effort), ...opts.extraBody, model: opts.upstreamModel }),
         signal,
       });
       idle.arm();

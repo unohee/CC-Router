@@ -1166,6 +1166,8 @@ export function mountMessagesCrossProviderRoute(
           timeoutMs: fb.timeoutMs,
           fetchImpl: fb.fetchImpl,
           extraBody: extraBodyFor(fb, sessionId),
+          // Ollama alone: OpenGateway accepts the server tool blocks as they are.
+          flattenServerTools: label === "ollama",
         }, res);
         if (outcome.ok) {
           const or = fb as OpenRouterFallbackRouteOptions;

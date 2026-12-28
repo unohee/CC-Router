@@ -2130,6 +2130,51 @@ describe("mountMessagesCrossProviderRoute", () => {
       expect(served).toEqual([{ spill: true, spillCause: "planner" }]);
     });
 
+    it("sends server tool blocks to Ollama as text and to OpenGateway untouched", async () => {
+      const app = express();
+      const sent: Record<string, string[]> = {};
+      const lane = (name: string, answer: () => Response) => ({
+        config: {
+          baseUrl: `http://${name}.invalid`, apiKeyEnv: "K", minWaitSeconds: 0, model: `${name}-model`,
+          tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+        },
+        poolWaitSeconds: () => 3600,
+        apiKey: () => "k",
+        timeoutMs: 1_000,
+        fetchImpl: (async (_url: string, init: { body?: string }) => {
+          sent[name] = JSON.parse(String(init.body)).messages[1].content.map((b: { type: string }) => b.type);
+          return answer();
+        }) as unknown as typeof fetch,
+      });
+      mountMessagesCrossProviderRoute(app, {
+        hasAvailableAnthropicAccount: () => false,
+        getOpenAIAccount: () => null,
+        ollamaFallback: lane("ollama", () => new Response("Internal Server Error", { status: 500 })),
+        opengatewayFallback: lane("og", () => new Response(JSON.stringify({
+          id: "og1", type: "message", role: "assistant", model: "og-model",
+          content: [{ type: "text", text: "from opengateway" }],
+          stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+        }), { status: 200, headers: { "content-type": "application/json" } })),
+      });
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 16, messages: [
+            { role: "user", content: "hi" },
+            { role: "assistant", content: [
+              { type: "server_tool_use", id: "srvtoolu_1", name: "advisor", input: {} },
+              { type: "advisor_tool_result", tool_use_id: "srvtoolu_1", content: { type: "advisor_result", text: "fine" } },
+            ] },
+            { role: "user", content: "go on" },
+          ] }),
+        });
+        expect(res.status).toBe(200);
+      });
+      expect(sent).toEqual({ ollama: ["text", "text"], og: ["server_tool_use", "advisor_tool_result"] });
+    });
+
     it("answers a planned Sonnet spill from OpenRouter and pins the provider per session", async () => {
       // The lane's value rests on the provider pin: a fresh provider each turn
       // re-bills the whole prompt prefix, which measured 8x the cost of one

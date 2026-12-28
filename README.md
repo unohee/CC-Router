@@ -704,6 +704,7 @@ cc-router configure --disable-ollama-fallback
 ```
 
 - Ollama's responses carry `thinking` blocks without a `signature`. The router strips them (and renumbers the remaining blocks) so they never enter Claude Code's history, where Anthropic would reject them once the session returns.
+- Anthropic server tool calls in the history (`server_tool_use` and their results, e.g. `advisor`) are sent to Ollama as text blocks. Ollama Cloud answered 500 to them.
 - The response `model` is rewritten to the Claude model the client asked for. `/v1/messages/count_tokens`, which Ollama does not support, is answered locally while the fallback would be used.
 - `--ollama-context-tokens` is compared against the router's size estimate (bytes / 2), which runs about twice the real token count of a Claude Code request. Lower it for models with a small context window; larger requests keep the 429.
 - If Ollama fails before the first byte (including its own 429 when credits run out) the client gets the router's 429, so the retry watchdog still applies.
