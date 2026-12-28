@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { fixtureSeries } from "../../../fixtures/usage";
 import { usageSeries } from "../../../fixtures/usage-cases";
-import { chartGeometry, isCurrentAnswer, legendRows, nextPoint, niceMax, pointText, SlotMap, tableView, totalsLine, validSeries, type UsageSeries } from "./activity";
+import { chartGeometry, isCurrentAnswer, legendRows, nextPoint, niceMax, paceInsight, pointText, SlotMap, tableView, totalsLine, validSeries, type UsageSeries } from "./activity";
 
 const series = (over: Record<string, unknown> = {}) => validSeries(usageSeries(over), (over.range as "24h") ?? "24h") as UsageSeries;
 
@@ -125,13 +125,111 @@ describe("the activity chart", () => {
     expect(t.rows[23].cells).toBeNull();
   });
 
-  it("labels days by their calendar date and widens the chart rather than squeezing 168 hours", () => {
+  it("fits the box it is given, at every range, so no range needs a sideways scroll to reach today", () => {
+    for (const range of ["24h", "7d", "30d", "90d"] as const) {
+      const d = fixtureSeries("ok", range, "Asia/Seoul");
+      // A phone-width box. The 7-day range used to force 722 px here and opened scrolled to its
+      // start, showing the oldest two days and hiding the newest.
+      expect(chartGeometry(d, "requests", new SlotMap(), 326).width, range).toBe(326);
+    }
+    // Below the floor the plot stops shrinking, so the axis labels can still be placed.
+    expect(chartGeometry(fixtureSeries("ok", "7d", "Asia/Seoul"), "requests", new SlotMap(), 120).width).toBe(260);
+  });
+
+  it("labels days by their calendar date", () => {
     const week = fixtureSeries("ok", "7d", "Asia/Seoul");
     const g = chartGeometry(week, "requests", new SlotMap(), 360);
-    expect(g.width).toBeGreaterThanOrEqual(46 + 4 + 168 * 4);
+    expect(g.width).toBe(360);
     const month = fixtureSeries("ok", "30d", "Asia/Seoul");
     const labels = chartGeometry(month, "requests", new SlotMap(), 720).xLabels.map(l => l.label);
     for (const l of labels) expect(l).toMatch(/^[A-Z][a-z]{2} \d{1,2}$/);
     expect(tableView(month, "requests").head[0]).toBe("Day");
+  });
+});
+
+describe("the current rate against the last 7 days", () => {
+  const withPace = (perDay: number | null, current: number | null = perDay, days = 7, over: Record<string, unknown> = {}) =>
+    series({
+      pace: {
+        perDay: { requests: perDay ?? 0, output: perDay ?? 0, total: perDay ?? 0 },
+        currentPerDay: { requests: current ?? 0, output: current ?? 0, total: current ?? 0 },
+        days,
+      },
+      ...over,
+    });
+
+  it("says nothing without a baseline, rather than calling a missing reading steady", () => {
+    expect(paceInsight(series({ pace: undefined }), "total")).toBeNull();
+    expect(paceInsight(withPace(1000, 1000, 0), "total")).toBeNull();
+    expect(paceInsight(withPace(0, 1000), "total")).toBeNull();
+  });
+
+  it("compares the figure on screen with its own baseline, never a request count with a token mean", () => {
+    const mixed = series({
+      pace: {
+        perDay: { requests: 100, output: 100_000, total: 1_000_000 },
+        currentPerDay: { requests: 100, output: 100_000, total: 3_000_000 },
+        days: 7,
+      },
+    });
+    expect(paceInsight(mixed, "requests")!.ratio).toBeCloseTo(0, 5);
+    expect(paceInsight(mixed, "total")!.ratio).toBeCloseTo(2, 5);
+  });
+
+  it("names whether the current rate is faster or slower, and by how much", () => {
+    const faster = paceInsight(withPace(1000, 1500), "total")!;
+    expect(faster.text).toBe("50% faster than the last 7 days: 1.5K tokens/day against 1K/day.");
+    expect(faster.tone).toBe("problem");
+    const slower = paceInsight(withPace(1000, 400), "total")!;
+    expect(slower.text).toContain("60% slower than the last 7 days");
+    expect(slower.tone).toBe("problem");
+  });
+
+  it("calls a rate within 15% steady and one between 15% and 50% watchful", () => {
+    expect(paceInsight(withPace(1000, 1100), "total")!.tone).toBe("ok");
+    expect(paceInsight(withPace(1000, 1100), "total")!.text).toContain("On pace");
+    expect(paceInsight(withPace(1000, 1300), "total")!.tone).toBe("watch");
+  });
+
+  it("does not move when the range does, because both figures come from the router", () => {
+    // Same pace block on a 24-hour and a 90-day reply: the insight is identical.
+    const pace = { perDay: { requests: 10, output: 10, total: 10 }, currentPerDay: { requests: 20, output: 20, total: 20 }, days: 7 };
+    const day = series({ range: "24h", pace });
+    const ninety = series({ range: "90d", step: "day", pace });
+    expect(paceInsight(day, "total")).toEqual(paceInsight(ninety, "total"));
+  });
+});
+
+describe("x-axis labels", () => {
+  const approx = (t: string) => t.length * 6.2;
+
+  it("anchors the oldest and newest label inward, so neither hangs past the viewBox", () => {
+    for (const range of ["24h", "7d", "30d", "90d"] as const) {
+      const d = fixtureSeries("ok", range, "Asia/Seoul");
+      const labels = chartGeometry(d, "requests", new SlotMap(), 720).xLabels;
+      for (const l of labels) {
+        const want = l.index === 0 ? "start" : l.index === d.points.length - 1 ? "end" : "middle";
+        expect(l.anchor, `${range} i=${l.index}`).toBe(want);
+      }
+    }
+  });
+
+  it("never lets two labels overlap, at a wide or a narrow width", () => {
+    // 360 px is the case that catches a centred-width assumption: a day slot is about 3.4 px, so
+    // labels five steps apart are only 17 px apart while each is about 37 px wide.
+    for (const range of ["24h", "7d", "30d", "90d"] as const) {
+      for (const width of [720, 360]) {
+        const d = fixtureSeries("ok", range, "Asia/Seoul");
+        const labels = chartGeometry(d, "requests", new SlotMap(), width).xLabels;
+        const spans = labels.map(l => {
+          const w = approx(l.label);
+          return l.anchor === "end" ? [l.x - w, l.x] : l.anchor === "start" ? [l.x, l.x + w] : [l.x - w / 2, l.x + w / 2];
+        });
+        for (let i = 1; i < spans.length; i++) {
+          expect(spans[i][0], `${range} @${width}: "${labels[i - 1].label}" overlaps "${labels[i].label}"`)
+            .toBeGreaterThanOrEqual(spans[i - 1][1]);
+        }
+      }
+    }
   });
 });

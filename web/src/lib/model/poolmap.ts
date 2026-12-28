@@ -60,6 +60,8 @@ const ROUTER_X = 64;
 const STATION_X = 360;
 const MAX_BARBS = 5;
 const MAX_FLOW = 6;
+/** How far the station pitch may stretch to fill a tall card, as a multiple of ROW. */
+const SPREAD_MAX = 2.4;
 
 function gauge(w: WindowView): Gauge {
   if (w.kind === "none") return { kind: "none", text: w.note };
@@ -133,11 +135,81 @@ function ringOf(tone: Tone): Station["ring"] {
 }
 
 /**
+ * The box the sheet will be drawn into, in CSS pixels. When given, the sheet's own height is set
+ * so that, scaled to the box's width, it fills the box's height too: the stations spread down the
+ * column instead of ending two hundred pixels short of the list beside them.
+ */
+export interface Fit {
+  width: number;
+  height: number;
+}
+
+/**
+ * The sheet's own height, and the pitch the stations are placed at.
+ *
+ * ROW is the pitch the sheet needs to read at its natural size. When the card is taller than the
+ * sheet would be at the card's width, spread the pitch rather than leave the bottom empty: the
+ * drawing is one object beside the account list, not a short picture in a tall box.
+ *
+ * At the box's width the svg is drawn at that width, so a box of `height` CSS px holds
+ * `height * WIDTH / width` viewBox px; that is the figure the pitch is solved against.
+ */
+export function sheetSize(nodes: number, hasFallbacks: boolean, fit: Fit | null): { pitch: number; height: number } {
+  const tail = hasFallbacks ? 12 : 0;
+  const sizeAt = (pitch: number) => TOP * 2 + Math.max(0, nodes - 1) * pitch + tail;
+  const natural = Math.max(150, sizeAt(ROW));
+  if (!fit || fit.width <= 0 || fit.height <= 0 || nodes < 2) return { pitch: ROW, height: natural };
+
+  // The box's own aspect, expressed in viewBox units: the sheet is then drawn at exactly this
+  // ratio and fills the box without being scaled unevenly.
+  const full = (fit.height * WIDTH) / fit.width;
+  if (full <= natural) return { pitch: ROW, height: natural };
+
+  // Stations spread to take up the extra height, but never further apart than SPREAD_MAX times
+  // the natural pitch, or a two-seat pool would read as two unrelated drawings.
+  const pitch = Math.min(ROW * SPREAD_MAX, (full - TOP * 2 - tail) / (nodes - 1));
+  return { pitch, height: Math.max(natural, sizeAt(pitch)) };
+}
+
+/**
+ * The same sheet, laid out again into a box of a known size.
+ *
+ * The component measures its card, which the grid has already stretched to match the account list,
+ * and asks for the sheet at that size. Only positions and the flow curves are recomputed: the
+ * stations, their order, their figures and their state marks are carried over untouched, so the
+ * map and its text equivalent keep describing the same pool.
+ */
+export function withFit(view: PoolMapView, fit: Fit): PoolMapView {
+  const nodes = view.stations.length + view.fallbacks.length;
+  const { pitch, height } = sheetSize(nodes, view.fallbacks.length > 0, fit);
+  if (pitch === ROW && height === view.height) return view;
+
+  const routerY = view.stations.length ? TOP + ((view.stations.length - 1) * pitch) / 2 : height / 2;
+  const router = { x: view.router.x, y: round(routerY), r: view.router.r };
+  const stations = view.stations.map((s, i) => {
+    const y = TOP + i * pitch;
+    return {
+      ...s,
+      y,
+      flow: { ...s.flow, d: flowPath(router.x + router.r, router.y, STATION_X - RING_R - 4, y) },
+    };
+  });
+  const fallbacks = view.fallbacks.map((f, j) => {
+    const y = TOP + (view.stations.length + j) * pitch + 12;
+    return { ...f, y, flow: { ...f.flow, d: flowPath(router.x + router.r, router.y, STATION_X - 14, y) } };
+  });
+  return { ...view, height, router, stations, fallbacks };
+}
+
+/**
  * The pool map: the router on the left, one station per seat in the Accounts table's order, and the
  * fallback providers below them. Every figure comes from the same rows the table shows, so the map
  * and its text equivalent cannot disagree.
+ *
+ * `fit` only changes the geometry, never the content: the same stations, in the same order, with
+ * the same figures, spread over the height the card actually has.
  */
-export function poolMapView(accounts: AccountsView, perf: PerfView | null): PoolMapView {
+export function poolMapView(accounts: AccountsView, perf: PerfView | null, fit: Fit | null = null): PoolMapView {
   const seats = accounts.rows.filter((r): r is Extract<AccountRow, { kind: "seat" }> => r.kind === "seat");
   const fallbacks = accounts.rows.filter((r): r is Extract<AccountRow, { kind: "fallback" }> => r.kind === "fallback");
   const loads = seats.map(s => requestsOf(perf, s.id));
@@ -145,12 +217,12 @@ export function poolMapView(accounts: AccountsView, perf: PerfView | null): Pool
   const max = Math.max(0, ...loads.map(x => x ?? 0), ...fbLoads.map(x => x ?? 0));
   const step = perf && max > 0 ? barbStep(max) : null;
   const nodes = seats.length + fallbacks.length;
-  const height = Math.max(150, TOP * 2 + Math.max(0, nodes - 1) * ROW + (fallbacks.length ? 12 : 0));
-  const routerY = seats.length ? TOP + ((seats.length - 1) * ROW) / 2 : height / 2;
+  const { pitch, height } = sheetSize(nodes, fallbacks.length > 0, fit);
+  const routerY = seats.length ? TOP + ((seats.length - 1) * pitch) / 2 : height / 2;
   const router = { x: ROUTER_X, y: round(routerY), r: 20 };
 
   const stations: Station[] = seats.map((s, i) => {
-    const y = TOP + i * ROW;
+    const y = TOP + i * pitch;
     const requests = loads[i];
     const fw = flowWidth(requests, max);
     const sevenDay = gauge(s.sevenDay);
@@ -173,7 +245,7 @@ export function poolMapView(accounts: AccountsView, perf: PerfView | null): Pool
   });
 
   const fb: Fallback[] = fallbacks.map((f, j) => {
-    const y = TOP + (seats.length + j) * ROW + 12;
+    const y = TOP + (seats.length + j) * pitch + 12;
     const requests = fbLoads[j];
     return {
       id: f.id,

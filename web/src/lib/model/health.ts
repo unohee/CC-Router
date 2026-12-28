@@ -86,6 +86,23 @@ export interface OpenGatewayView {
   credits?: { status?: string; balanceUsd?: number; checkedAt?: number; reason?: string };
 }
 
+/** OpenRouter's low-cost lane (Sonnet and Haiku only, provider pinned per session). */
+export interface OpenRouterView {
+  model?: string | null;
+  ready?: boolean;
+  serving?: boolean;
+  inactiveReason?: string | null;
+  keyPresent?: boolean;
+  requests?: number;
+  errors?: number;
+  lastServedAt?: number;
+  lastProvider?: string | null;
+  pinnedSessions?: number;
+  providers?: string[];
+  /** What the lane can still spend: the smaller of the account balance and the key's limit. */
+  credits?: { status?: string; availableUsd?: number; accountRemainingUsd?: number; keyRemainingUsd?: number | null; checkedAt?: number; reason?: string };
+}
+
 export interface OllamaView {
   enabled?: boolean;
   model?: string;
@@ -128,6 +145,7 @@ export interface HealthView {
   supply?: unknown;
   balance?: { rules?: string; seats?: unknown[] };
   opengatewayFallback?: OpenGatewayView | null;
+  openrouterFallback?: OpenRouterView | null;
   ollamaFallback?: OllamaView | null;
 }
 

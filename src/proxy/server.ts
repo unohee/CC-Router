@@ -9,7 +9,7 @@ import type { Request } from "express";
 import { TokenPool, EmptyPoolError, NoAvailableAccountError } from "./token-pool.js";
 import {
   recordRateLimitCooldown, parseRetryAfterSeconds, isBare429, bare429CooldownSeconds,
-  resetBare429Streak, DEFAULT_429_COOLDOWN_SECONDS,
+  resetBare429Streak, clearCooldownsAfterProbe, DEFAULT_429_COOLDOWN_SECONDS,
 } from "./model-cooldown.js";
 import { CompactAskGuard, expensiveMove } from "./session-migration.js";
 import { SessionContextTracker } from "./session-context-tracker.js";
@@ -19,7 +19,7 @@ import { loadAccounts, loadOpenAIAccounts, saveOpenAIAccounts, accountsFileExist
 import { admissionLimit, createThrottleGate } from "./throttle.js";
 import { isShortRequest } from "./short-request.js";
 import type { ThrottleGate } from "./throttle.js";
-import { logOllamaFallback, logOllamaTransition } from "./logger.js";
+import { fallbackReason, logOllamaFallback, logOllamaTransition } from "./logger.js";
 import { logRoute, logError, logStartup, logFallback, logOpenAIRoute, logSessionRepin, logSessionOutgrewCodex, logSessionMove, logSessionCompaction, logSessionReassign, log429Diagnostic, logBlockedClient, logThrottleWait } from "./logger.js";
 import { stats } from "./stats.js";
 import { readBuildInfo } from "./build-info.js";
@@ -35,17 +35,18 @@ import { restoreAccountState, snapshotAccountState } from "../config/account-sta
 import { quotaHistory, quotaHistoryView, parseQuotaDays, strandedSeats } from "./quota-history.js";
 import { extractRateLimits } from "./rate-limit-headers.js";
 import { computeSupply, costWeighted, demandProfile, forecastDemand, type DemandProfile, type PoolSupply } from "./supply-model.js";
-import { SpillPlanner, type PlannerSeat } from "./spill-planner.js";
+import { SpillPlanner, cappedSeat, type PlannerSeat } from "./spill-planner.js";
 import { hasClaudeCodeIdentity } from "./client-identity.js";
 import { FailoverCounters, isFailoverStatus, readCapped, reasonOfStatus, relayResponse, type FailoverOutcome, type FailoverState, type StoredRefusal } from "./failover.js";
+import { PROBE_ACCOUNT_HEADER } from "./messages-cross-route.js";
 import { DemandGovernor, PRIORITY_HEADER, governedSpill, governedThrottleUtil, governedWeeklyPace } from "./demand-governor.js";
 
-/** Names one Anthropic seat to send a single request to (quota refresh probe). */
-const PROBE_ACCOUNT_HEADER = "x-cc-router-probe-account";
 import { readUsageFile, quarantineUsageFile, createUsageFlusher, writeUsageFile } from "../config/usage-store.js";
 import { usageHistory, openAISample, ollamaSample, openGatewaySample, DAY_MS, HOUR_MS } from "./usage-history.js";
-import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback } from "../providers/ollama/fallback-policy.js";
+import { resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOpenRouterFallbackConfig, readOllamaApiKey, ollamaReadiness, decideOllamaFallback, type SpillCause } from "../providers/ollama/fallback-policy.js";
+import { pinnedProviderFor, rememberPinnedProvider, prunePins } from "../providers/openrouter/pin.js";
 import { createOpenGatewayCreditsMonitor } from "../providers/opengateway/credits.js";
+import { createOpenRouterCreditsMonitor, creditsExhausted } from "../providers/openrouter/credits.js";
 import { createOllamaQuotaMonitor } from "../providers/ollama/cloud-quota.js";
 import { OllamaDailyBudget, budgetBalanceOf, resolveOllamaDailyBudgetConfig } from "../providers/ollama/daily-budget.js";
 
@@ -467,6 +468,43 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         apiKey: () => readOllamaApiKey(opengatewayConfig),
       })
     : null;
+
+  // OpenRouter low-cost lane — opt-in, null unless enabled. Tried after
+  // OpenGateway, and only for the Sonnet and Haiku tiers (its resolver drops
+  // the rest). The provider that answers a session is pinned so the prompt
+  // cache follows the conversation instead of being re-billed cold.
+  const openrouterConfig = resolveOpenRouterFallbackConfig(initialConfig.openrouterFallback);
+  if (openrouterConfig) {
+    if (!openrouterConfig.model) {
+      console.warn(chalk.yellow("⚠ OpenRouter fallback is enabled but no model is set — it will stay inactive."));
+    } else if (!readOllamaApiKey(openrouterConfig)) {
+      console.warn(chalk.yellow(`⚠ OpenRouter fallback: ${openrouterConfig.apiKeyEnv} is not set — it will stay inactive.`));
+    } else {
+      console.log(chalk.gray(`  OpenRouter fallback: ${openrouterConfig.model} via ${openrouterConfig.baseUrl} (providers: ${openrouterConfig.providers.join(" → ")}, sonnet/haiku only)`));
+    }
+  }
+  // The lane's spendable balance. Unlike OpenGateway's, this one gates: at or
+  // under the reserve the lane refuses instead of earning a 402 mid-session.
+  const openrouterCredits = openrouterConfig
+    ? createOpenRouterCreditsMonitor({
+        baseUrl: openrouterConfig.baseUrl,
+        apiKey: () => readOllamaApiKey(openrouterConfig),
+      })
+    : null;
+  const openrouterCreditsSpent = (): boolean => {
+    const c = openrouterCredits?.snapshot();
+    return c !== undefined && creditsExhausted(c);
+  };
+  const openRouterPins = new Map<string, string>();
+  const openrouterStatus = {
+    serving: false,
+    lastServedAt: null as number | null,
+    requests: 0,
+    errors: 0,
+    lastProvider: null as string | null,
+    lastSkipReason: null as string | null,
+    lastSkipAt: null as number | null,
+  };
   const opengatewayStatus = {
     serving: false,
     lastServedAt: null as number | null,
@@ -541,9 +579,8 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         const weekly = sizes?.get(a.id)?.tokensPerWeek ?? (perPct !== null ? perPct * 100 : null);
         return {
           id: a.id,
-          remaining: sup?.sevenDay.remaining ?? null,
+          ...cappedSeat(sup?.sevenDay.remaining ?? null, weekly, a.weeklyLimitPercent),
           resetAt: a.rateLimits.sevenDayReset > 0 ? a.rateLimits.sevenDayReset * 1000 : null,
-          weekly,
         };
       });
     },
@@ -557,6 +594,12 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       const bal = latestBalance();
       return bal === null || bal.spendableUsd > 0;
     },
+  });
+  /** Why a fallback answered, for every fallback provider's log line. */
+  const whyFallback = (spillCause: SpillCause | undefined, poolWaitSeconds: number): string => fallbackReason({
+    spillCause, poolWaitSeconds,
+    poolUtil: governedSpill(ollamaConfig?.spill ?? null, governor.applied, governor.config)?.poolUtil,
+    share: spillPlanner.snapshot().plan?.share,
   });
   onAnthropicSpend = (sessionId, model, spend) => spillPlanner.observe(sessionId, model, spend, "claude");
   const spillPlannerTick = (): void => {
@@ -1075,6 +1118,31 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // buffer for the window, not the 50 rows above, which a busy pool fills in
       // under a minute.
       severity: computeSeverity(accountViews, stats.getLogsSince(Date.now() - BURST_WINDOW_MS), Date.now()),
+      openrouterFallback: openrouterConfig
+        ? {
+          model: openrouterConfig.model || null,
+          tierMap: openrouterConfig.tierMap,
+          baseUrl: openrouterConfig.baseUrl,
+          providers: openrouterConfig.providers,
+          allowFallbacks: openrouterConfig.allowFallbacks,
+          keyPresent: Boolean(readOllamaApiKey(openrouterConfig)),
+          credits: openrouterCredits?.snapshot() ?? null,
+          ...(() => {
+            const r = ollamaReadiness(openrouterConfig);
+            return r.ready && openrouterCreditsSpent()
+              ? { ready: false, inactiveReason: "credits-exhausted" as const }
+              : r;
+          })(),
+          serving: openrouterStatus.serving,
+          lastServedAt: openrouterStatus.lastServedAt,
+          lastProvider: openrouterStatus.lastProvider,
+          pinnedSessions: openRouterPins.size,
+          requests: openrouterStatus.requests,
+          errors: openrouterStatus.errors,
+          lastSkipReason: openrouterStatus.lastSkipReason,
+          lastSkipAt: openrouterStatus.lastSkipAt,
+        }
+        : null,
       opengatewayFallback: opengatewayConfig
         ? {
           model: opengatewayConfig.model || null,
@@ -1552,20 +1620,86 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         poolWaitSeconds: (model?: string) => pool.secondsUntilAvailable(model),
         apiKey: () => readOllamaApiKey(opengatewayConfig),
         timeoutMs: proxyRequestTimeoutMs,
+        // The same planned lane Ollama gets. OpenGateway is the last provider in
+        // the chain, so a spill Ollama could not take (credit spent, or its own
+        // 429) must land here rather than back on the pool the planner was
+        // trying to spare.
+        plannedSpill: (model, sessionId, body, priority, safeguards) =>
+          spillPlanner.shouldSpill(model, sessionId, body, priority, safeguards),
       },
     } : {}),
+    ...(openrouterConfig ? {
+      openrouterFallback: {
+        config: openrouterConfig,
+        providers: openrouterConfig.providers,
+        allowFallbacks: openrouterConfig.allowFallbacks,
+        providerFor: (sessionId?: string) => pinnedProviderFor(sessionId, openRouterPins),
+        onServed: (sessionId?: string, provider?: string) => {
+          rememberPinnedProvider(sessionId, provider, openRouterPins);
+          prunePins(openRouterPins);
+          if (provider) openrouterStatus.lastProvider = provider;
+        },
+        poolWaitSeconds: (model?: string) => pool.secondsUntilAvailable(model),
+        apiKey: () => readOllamaApiKey(openrouterConfig),
+        // Spent credit closes the lane through the policy's own budget gate, so
+        // the skip shows in health as reserve-exhausted and the chain moves on.
+        budget: () => openrouterCreditsSpent()
+          ? { allow: false, reason: "reserve-exhausted" as const, budgetUsd: null, spentUsd: 0, remainingUsd: 0, day: "" }
+          : null,
+        timeoutMs: proxyRequestTimeoutMs,
+        plannedSpill: (model, sessionId, body, priority, safeguards) =>
+          spillPlanner.shouldSpill(model, sessionId, body, priority, safeguards),
+      },
+    } : {}),
+    onOpenRouterSkip: (reason) => {
+      openrouterStatus.lastSkipReason = reason;
+      openrouterStatus.lastSkipAt = Date.now();
+    },
+    onOpenRouterFallback: ({ upstreamModel, poolWaitSeconds, spill: _spill, spillCause, usage, failedAfterStart, clientClosed, provider, ...activity }) => {
+      if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
+        input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
+      }), "fallback");
+      const why = whyFallback(spillCause, poolWaitSeconds);
+      openrouterStatus.serving = true;
+      openrouterStatus.requests++;
+      openrouterStatus.lastServedAt = Date.now();
+      console.log(chalk.cyan(`⇄ OPENROUTER → ${upstreamModel}`) + chalk.gray(` via ${provider ?? "?"} (${why})`));
+      if (usage) {
+        stats.totalInputTokens += usage.input_tokens;
+        stats.totalOutputTokens += usage.output_tokens;
+        stats.totalCacheReadTokens += usage.cache_read_input_tokens ?? 0;
+        const sample = openGatewaySample(usage, upstreamModel, Date.now());
+        if (sample) usageHistory.record(sample);
+      }
+      if (failedAfterStart) {
+        stats.totalErrors++;
+        openrouterStatus.errors++;
+      }
+      const msg = `${why} — answered by OpenRouter (${upstreamModel} via ${provider ?? "?"})`;
+      stats.addLog({
+        ts: Date.now(), accountId: "openrouter", model: upstreamModel,
+        type: failedAfterStart ? "error" : "route",
+        details: failedAfterStart ? `${msg} — upstream failed mid-response`
+          : clientClosed ? `${msg} — client disconnected` : msg,
+        inputTokens: usage?.input_tokens, outputTokens: usage?.output_tokens,
+        cacheReadTokens: usage?.cache_read_input_tokens,
+        ...(clientClosed ? { clientClosed: true } : {}),
+        ...activity,
+      });
+    },
     onOpenGatewaySkip: (reason) => {
       opengatewayStatus.lastSkipReason = reason;
       opengatewayStatus.lastSkipAt = Date.now();
     },
-    onOpenGatewayFallback: ({ upstreamModel, poolWaitSeconds, usage, failedAfterStart, clientClosed, ...activity }) => {
+    onOpenGatewayFallback: ({ upstreamModel, poolWaitSeconds, spill: _spill, spillCause, usage, failedAfterStart, clientClosed, ...activity }) => {
       if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
         input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
       }), "fallback");
+      const why = whyFallback(spillCause, poolWaitSeconds);
       opengatewayStatus.serving = true;
       opengatewayStatus.requests++;
       opengatewayStatus.lastServedAt = Date.now();
-      console.log(chalk.magenta(`⇄ OPENGATEWAY → ${upstreamModel}`) + chalk.gray(` (Anthropic blocked for ${poolWaitSeconds}s)`));
+      console.log(chalk.magenta(`⇄ OPENGATEWAY → ${upstreamModel}`) + chalk.gray(` (${why})`));
       if (usage) {
         stats.totalInputTokens += usage.input_tokens;
         stats.totalOutputTokens += usage.output_tokens;
@@ -1577,7 +1711,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         stats.totalErrors++;
         opengatewayStatus.errors++;
       }
-      const msg = `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by OpenGateway (${upstreamModel})`;
+      const msg = `${why} — answered by OpenGateway (${upstreamModel})`;
       stats.addLog({
         ts: Date.now(), accountId: "opengateway", model: upstreamModel,
         type: failedAfterStart ? "error" : "route",
@@ -1614,7 +1748,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       ollamaStatus.lastSkipReason = reason;
       ollamaStatus.lastSkipAt = Date.now();
     },
-    onOllamaFallback: ({ upstreamModel, poolWaitSeconds, spill, usage, failedAfterStart, clientClosed, ...activity }) => {
+    onOllamaFallback: ({ upstreamModel, poolWaitSeconds, spill, spillCause, usage, failedAfterStart, clientClosed, ...activity }) => {
       if (usage) spillPlanner.observe(activity.sessionId ?? "", undefined, costWeighted({
         input: usage.input_tokens, output: usage.output_tokens, cacheRead: usage.cache_read_input_tokens ?? 0,
       }), "fallback");
@@ -1628,8 +1762,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
       // A completed response is where the provider will have spent its credit:
       // fold the balance drop since the last reading into today's budget.
       ollamaBudget?.observe(latestBalance());
-      logOllamaFallback(upstreamModel, poolWaitSeconds,
-        spill ? "— spill (pool 5h tight)" : failedAfterStart ? "— failed mid-response" : clientClosed ? "— client disconnected" : undefined);
+      const why = whyFallback(spillCause, poolWaitSeconds);
+      logOllamaFallback(upstreamModel, why,
+        failedAfterStart ? "— failed mid-response" : clientClosed ? "— client disconnected" : undefined);
       // Its own provider in the history, and never an Anthropic account's
       // counters: these tokens were not spent on any Claude subscription.
       if (usage) {
@@ -1643,9 +1778,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         stats.totalErrors++;
         ollamaStatus.errors++;
       }
-      const msg = spill
-        ? `spilled to Ollama (pool 5h ≥ ${Math.round((ollamaConfig?.spill?.poolUtil ?? 0) * 100)}%) — answered by ${upstreamModel}`
-        : `all Anthropic accounts blocked for ${poolWaitSeconds}s — answered by Ollama (${upstreamModel})`;
+      const msg = `${why} — answered by Ollama (${upstreamModel})`;
       stats.addLog({
         ts: Date.now(), accountId: "ollama", model: upstreamModel,
         type: failedAfterStart ? "error" : "route",
@@ -1762,6 +1895,9 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
         // A served request ends a bare-429 streak: the "consecutive" in the
         // escalating cooldown means refused again with nothing served between.
         if (status < 400) resetBare429Streak(account);
+        if (status < 400 && typeof (req as Request).headers[PROBE_ACCOUNT_HEADER] === "string" && clearCooldownsAfterProbe(account)) {
+          console.log(chalk.green(`  ${account.id}: probe answered — cooldown cleared`));
+        }
 
         // The first Anthropic answer after a stretch on Ollama closes it.
         if (status < 400 && opengatewayStatus.serving) opengatewayStatus.serving = false;
@@ -2473,6 +2609,7 @@ export async function startServer(opts: ServerOptions = {}): Promise<void> {
     if (draining) return;
     draining = true;
     ollamaQuota?.stop();
+    openrouterCredits?.stop();
     console.log(chalk.yellow(`\n${why} — draining ${inFlight.current} request(s) in flight (limit ${Math.round(drainLimitMs / 1000)}s)`));
     // A handoff also waits for kept-alive connections to close, so clients
     // reconnect to the new worker rather than meet a reset socket. A stop has

@@ -2,6 +2,7 @@ import { claudeTierOf } from "../../protocol/model-ref.js";
 import type { OllamaEffort, OllamaFallbackConfig } from "../../config/manager.js";
 import type { TierModels } from "../tier-matching.js";
 import type { OllamaDailyBudgetConfig, OllamaBudgetVerdict } from "./daily-budget.js";
+import { OPENROUTER_DEFAULT_PROVIDERS } from "../openrouter/pin.js";
 
 /**
  * When an Anthropic request may be answered by Ollama instead.
@@ -49,6 +50,11 @@ export interface ResolvedOllamaFallbackConfig {
   /** Spill: answer some tiers from Ollama while Anthropic can still serve, once
    *  the pool's 5-hour headroom is nearly gone. Null when off. */
   spill: OllamaSpillConfig | null;
+  /** When set, only these tiers may use this fallback; anything else is refused
+   *  with "tier-not-allowed" even if `model` would have answered it. The
+   *  OpenRouter lane sets this so a misconfigured tier map or a default model
+   *  cannot pull Opus traffic onto the cheap model. Unset allows every tier. */
+  onlyTiers?: OllamaSpillTier[];
 }
 
 export type OllamaSpillTier = "opus" | "sonnet" | "haiku";
@@ -100,7 +106,8 @@ export function ollamaKeyRequired(baseUrl: string): boolean {
   try {
     const host = new URL(baseUrl).hostname.toLowerCase();
     return host === "ollama.com" || host.endsWith(".ollama.com")
-      || host === "opengateway.ai" || host.endsWith(".opengateway.ai");
+      || host === "opengateway.ai" || host.endsWith(".opengateway.ai")
+      || host === "openrouter.ai" || host.endsWith(".openrouter.ai");
   } catch {
     return false;
   }
@@ -161,6 +168,51 @@ export function resolveOpenGatewayFallbackConfig(
     minWaitSeconds: raw.minWaitSeconds ?? 0,
     contextTokens: raw.contextTokens ?? OLLAMA_DEFAULT_CONTEXT_TOKENS,
   });
+}
+
+export const OPENROUTER_DEFAULT_BASE_URL = "https://openrouter.ai/api";
+export const OPENROUTER_DEFAULT_API_KEY_ENV = "OPENROUTER_API_KEY";
+
+/** OpenRouter with its provider list and fallback policy attached. */
+export interface ResolvedOpenRouterFallbackConfig extends ResolvedOllamaFallbackConfig {
+  /** Providers to pin, in the order the lane should try them. */
+  providers: string[];
+  /** Whether a request may move off the pinned provider when it refuses. */
+  allowFallbacks: boolean;
+}
+
+/**
+ * OpenRouter speaks the Anthropic Messages API at /v1/messages, so it reuses
+ * the Ollama fallback's policy and transport. It is a low-cost lane for the
+ * Sonnet and Haiku tiers: opus and frontier are dropped from the tier map so a
+ * request for them is never answered by the cheap model.
+ */
+export function resolveOpenRouterFallbackConfig(
+  raw: (OllamaFallbackConfig & { providers?: string[]; allowFallbacks?: boolean }) | undefined,
+): ResolvedOpenRouterFallbackConfig | null {
+  if (!raw || raw.enabled !== true) return null;
+  const resolved = resolveOllamaFallbackConfig({
+    ...raw,
+    baseUrl: raw.baseUrl ?? OPENROUTER_DEFAULT_BASE_URL,
+    apiKeyEnv: raw.apiKeyEnv ?? OPENROUTER_DEFAULT_API_KEY_ENV,
+    minWaitSeconds: raw.minWaitSeconds ?? 0,
+    contextTokens: raw.contextTokens ?? OLLAMA_DEFAULT_CONTEXT_TOKENS,
+  });
+  if (!resolved) return null;
+  const providers = Array.isArray(raw.providers)
+    ? raw.providers.filter(p => typeof p === "string" && p.trim() !== "").map(p => p.trim())
+    : [...OPENROUTER_DEFAULT_PROVIDERS];
+  return {
+    ...resolved,
+    // The cheap lane is for Sonnet and Haiku only; an Opus or frontier request
+    // must not land on it, even though the shared resolver copied those tiers.
+    // `onlyTiers` is the real gate: clearing the tier map alone would leave the
+    // default `model` answering Opus, which is what this lane must never do.
+    tierMap: { ...resolved.tierMap, opus: undefined, frontier: undefined },
+    onlyTiers: ["sonnet", "haiku"],
+    providers: providers.length > 0 ? providers : [...OPENROUTER_DEFAULT_PROVIDERS],
+    allowFallbacks: raw.allowFallbacks !== false,
+  };
 }
 
 /** The key as the environment holds it right now; never cached or stored. */
@@ -228,10 +280,15 @@ export type OllamaSkipReason =
   | "pool-empty"
   | "reset-near"
   | "too-large"
-  | "no-api-key";
+  | "no-api-key"
+  | "tier-not-allowed";
+
+/** Why a request was spilled while Anthropic could still serve: the pool's
+ *  5-hour headroom is nearly gone, or the spill planner holds the week's quota. */
+export type SpillCause = "pool-5h" | "planner";
 
 export type OllamaDecision =
-  | { use: true; model: string; waitSeconds: number; effort?: OllamaEffort; spill?: true }
+  | { use: true; model: string; waitSeconds: number; effort?: OllamaEffort; spill?: true; spillCause?: SpillCause }
   | { use: false; reason: OllamaSkipReason; detail?: string };
 
 export interface OllamaDecisionInput {
@@ -272,6 +329,19 @@ export function decideOllamaFallback(input: OllamaDecisionInput): OllamaDecision
   const { config } = input;
   if (!config) return { use: false, reason: "disabled" };
   if (!config.model) return { use: false, reason: "no-model" };
+  // A lane restricted to some tiers refuses the others before any spill or
+  // wait logic: the default `model` would otherwise answer an Opus request with
+  // the cheap model whenever the tier map has no opus entry.
+  if (config.onlyTiers) {
+    const tier = spillTierOf(input.claudeModel);
+    if (!tier || !config.onlyTiers.includes(tier)) {
+      return {
+        use: false,
+        reason: "tier-not-allowed",
+        detail: `${input.claudeModel ?? "unknown"} is outside ${config.onlyTiers.join("/")}`,
+      };
+    }
+  }
   // Claude Code's auto-mode safeguards pair is Anthropic's alone: no fallback
   // provider can return `safeguard_results`, and answering without it makes
   // Claude Code treat this router as incompatible and classify locally for the
@@ -283,18 +353,18 @@ export function decideOllamaFallback(input: OllamaDecisionInput): OllamaDecision
   // the tiers the operator listed go to Ollama now instead of after the 429; or
   // the spill planner put the session on the fallback lane ahead of the wall.
   // Everything below except the wait checks still applies to a spilled request.
-  let spilled = false;
+  let spillCause: SpillCause | null = null;
   if (input.anthropicAvailable()) {
     const tier = spillTierOf(input.claudeModel);
     const tight = !!config.spill && !!tier && config.spill.tiers.includes(tier) && input.poolTight?.() === true;
     if (!tight && input.plannedSpill?.() !== true) {
       return { use: false, reason: "anthropic-available" };
     }
-    spilled = true;
+    spillCause = tight ? "pool-5h" : "planner";
   }
 
-  const wait = spilled ? 0 : input.poolWaitSeconds();
-  if (!spilled) {
+  const wait = spillCause ? 0 : input.poolWaitSeconds();
+  if (!spillCause) {
     // getNext() still hands out a busy or over-cap account, so Anthropic answers
     // this request in degraded form; Ollama must not pre-empt that.
     if (wait <= 0) return { use: false, reason: "anthropic-will-serve" };
@@ -330,6 +400,6 @@ export function decideOllamaFallback(input: OllamaDecisionInput): OllamaDecision
     model: ollamaModelFor(input.claudeModel, config, input.matchedTiers?.()),
     waitSeconds: wait,
     ...(effort ? { effort } : {}),
-    ...(spilled ? { spill: true as const } : {}),
+    ...(spillCause ? { spill: true as const, spillCause } : {}),
   };
 }

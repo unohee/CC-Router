@@ -37,6 +37,12 @@ describe("the spill planner in simulation", () => {
       expect(mean(planned, r => r.unservedHours)).toBeLessThan(mean(reactive, r => r.unservedHours) + 3);
     }, SIMULATION_MS);
 
+  it("spills nothing for a forecast that only runs high", () => {
+    const planned = runs("forecast-high", "planner");
+    expect(mean(planned, r => r.spilled)).toBe(0);
+    expect(mean(planned, r => r.usd.ollama)).toBe(0);
+  }, SIMULATION_MS);
+
   it("strands no quota at a reset", () => {
     for (const sc of SCENARIOS) expect(mean(runs(sc.name, "planner"), r => r.stranded)).toBeLessThanOrEqual(mean(runs(sc.name, "reactive"), r => r.stranded) + 1);
   }, SIMULATION_MS);

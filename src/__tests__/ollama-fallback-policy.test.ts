@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  decideOllamaFallback, resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOllamaSpillConfig, ollamaEffortFor, ollamaKeyRequired, ollamaModelFor, readOllamaApiKey,
+  decideOllamaFallback, resolveOllamaFallbackConfig, resolveOpenGatewayFallbackConfig, resolveOpenRouterFallbackConfig, resolveOllamaSpillConfig, ollamaEffortFor, ollamaKeyRequired, ollamaModelFor, readOllamaApiKey,
   type OllamaDecisionInput,
 } from "../providers/ollama/fallback-policy.js";
 
@@ -162,6 +162,16 @@ describe("spill: answering from Ollama before the pool is empty", () => {
     expect(decideOllamaFallback(spillInput({ claudeModel: "claude-sonnet-4-6" }))).toMatchObject({ use: true, spill: true });
   });
 
+  it("says which rule spilled, the tight 5-hour pool before the planner", () => {
+    const haiku = { claudeModel: "claude-haiku-4-5" };
+    expect(decideOllamaFallback(spillInput(haiku))).toMatchObject({ spillCause: "pool-5h" });
+    expect(decideOllamaFallback(spillInput({ ...haiku, plannedSpill: () => true }))).toMatchObject({ spillCause: "pool-5h" });
+    expect(decideOllamaFallback(spillInput({ ...haiku, poolTight: () => false, plannedSpill: () => true })))
+      .toMatchObject({ spill: true, spillCause: "planner" });
+    expect(decideOllamaFallback(spillInput({ ...haiku, anthropicAvailable: () => false, poolWaitSeconds: () => 7200 })))
+      .not.toHaveProperty("spillCause");
+  });
+
   it("never spills opus unless listed, nor when the pool has room, nor without the config", () => {
     expect(decideOllamaFallback(spillInput({ claudeModel: "claude-opus-4-1" }))).toEqual({ use: false, reason: "anthropic-available" });
     expect(decideOllamaFallback(spillInput({ poolTight: () => false }))).toEqual({ use: false, reason: "anthropic-available" });
@@ -225,3 +235,50 @@ describe("OpenGateway fallback config", () => {
     expect(ollamaModelFor("claude-fable-5-2", { model: "m", tierMap: { opus: "o" } })).toBe("o");
   });
 });
+
+describe("OpenRouter fallback config", () => {
+  const or = resolveOpenRouterFallbackConfig({
+    enabled: true,
+    model: "deepseek/deepseek-v4.1-flash-1214",
+    // A misconfiguration here must not let Opus traffic reach the cheap lane.
+    tierMap: { opus: "should-be-ignored", frontier: "also-ignored", sonnet: "deepseek/deepseek-v4.1-flash-1214" },
+  })!;
+
+  it("defaults to the measured provider order and needs a key", () => {
+    expect(or.baseUrl).toBe("https://openrouter.ai/api");
+    expect(or.apiKeyEnv).toBe("OPENROUTER_API_KEY");
+    expect(or.minWaitSeconds).toBe(0);
+    expect(or.providers).toEqual(["Fireworks", "ModelRun"]);
+    expect(or.allowFallbacks).toBe(true);
+    expect(llamaKey(or)).toBe(true);
+  });
+
+  it("keeps opus and frontier off the cheap lane", () => {
+    expect(or.tierMap.opus).toBeUndefined();
+    expect(or.tierMap.frontier).toBeUndefined();
+    expect(ollamaModelFor("claude-opus-5-5", or)).toBe("deepseek/deepseek-v4.1-flash-1214");
+    // Sonnet and Haiku are the lane's tiers; an unknown model keeps the default.
+    expect(ollamaModelFor("claude-sonnet-5-5", or)).toBe("deepseek/deepseek-v4.1-flash-1214");
+    expect(ollamaModelFor("claude-haiku-5-5", or)).toBe("deepseek/deepseek-v4.1-flash-1214");
+  });
+
+  it("honours an operator provider list, drops blanks, and can forbid fallbacks", () => {
+    const custom = resolveOpenRouterFallbackConfig({
+      enabled: true, model: "m", providers: [" ModelRun ", "", "Together"], allowFallbacks: false,
+    })!;
+    expect(custom.providers).toEqual(["ModelRun", "Together"]);
+    expect(custom.allowFallbacks).toBe(false);
+    // An empty list falls back to the measured default rather than leaving the lane unroutable.
+    expect(resolveOpenRouterFallbackConfig({ enabled: true, model: "m", providers: [] })!.providers)
+      .toEqual(["Fireworks", "ModelRun"]);
+  });
+
+  it("is null unless enabled", () => {
+    expect(resolveOpenRouterFallbackConfig({ enabled: false, model: "m" })).toBeNull();
+  });
+});
+
+/** A key is required for a real OpenRouter host; keep that assertion readable. */
+function llamaKey(config: { keyRequired: boolean }): boolean {
+  return config.keyRequired;
+}

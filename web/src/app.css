@@ -170,9 +170,18 @@
 }
 
 /* Pool map: the router and its seats as a synoptic chart. */
-.pm-flow { fill: none; stroke: var(--primary); stroke-opacity: 0.55; stroke-linecap: round; }
+.pm-flow { fill: none; stroke: var(--primary); stroke-opacity: 0.55; stroke-linecap: round; transition: stroke-opacity 180ms ease-out; }
 .pm-flow[data-hairline="true"] { stroke: var(--track-outline); stroke-opacity: 1; }
 .pm-flow[data-unknown="true"], .pm-flow[data-fallback="true"] { stroke-dasharray: 3 4; }
+/* Focusing a seat leaves its own flow line lit and drops the rest back, so the traced
+   line and the highlighted row read as the same object. */
+.pm-flow[data-dim="true"] { stroke-opacity: 0.1; }
+
+/* The stations arrive in rank order after the sheet is laid out: one authored moment,
+   not an effect on every element. */
+@keyframes pm-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.pm-node { animation: pm-in 260ms cubic-bezier(0.16, 1, 0.3, 1) both; animation-delay: calc(var(--i, 0) * 45ms); }
+@media (prefers-reduced-motion: reduce) { .pm-node { animation: none; } }
 .pm-pulse { fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 14 600; stroke-dashoffset: 0; opacity: 0; animation: pm-pulse 600ms ease-out 1; }
 @keyframes pm-pulse { 0% { stroke-dashoffset: 0; opacity: 0.9; } 100% { stroke-dashoffset: -320; opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .pm-pulse { display: none; animation: none; } }
@@ -204,7 +213,19 @@
 .pm-ring[data-ring="watch"] { stroke: var(--state-watch); stroke-dasharray: 5 3; }
 .pm-barb { stroke: var(--foreground); stroke-width: 1.5; stroke-linecap: round; }
 .pm-fallback-node { fill: var(--card); stroke: var(--track-outline); stroke-width: 1.5; }
+/* The focused row keeps full ink and gains a quiet left mark drawn in the same rule
+   weight as the sheet; the rest recede. Opacity, not colour, so state tones stay true. */
 [data-dim-rows="true"] [data-account]:not([data-focused="true"]) { opacity: 0.55; }
+[data-account] { transition: opacity 180ms ease-out; }
+[data-account][data-focused="true"] {
+  /* A 2px inset rule, not a border: a border would reflow the row by the width it takes. */
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+.acc-row[data-focused="true"] { padding-left: 8px; }
+.acc-row { transition: opacity 180ms ease-out, padding-left 180ms cubic-bezier(0.16, 1, 0.3, 1); }
+@media (prefers-reduced-motion: reduce) {
+  [data-account], .acc-row { transition: none; }
+}
 .pm-defs { position: absolute; }
 
 @media (forced-colors: active) {

@@ -46,10 +46,14 @@
 
     <main id="main" class="flex flex-col gap-4" aria-busy={!health.data && !health.failure} data-stale={health.failure && health.data ? "true" : undefined}>
       {#if accounts && health.data}
-        <div class="grid items-start gap-4 lg:grid-cols-12">
+        <!-- Both columns stretch to the taller one: the map and the list describe the same
+             seats side by side, and equal-height cards read as one instrument, not two
+             unrelated blocks. No sticky: a pinned map beside a taller list left a 620px
+             void that moved as you scrolled. -->
+        <div class="grid items-stretch gap-4 lg:grid-cols-12">
           {#if poolMap && poolMap.stations.length}
-            <div class="min-w-0 lg:col-span-7 lg:sticky lg:top-4"><PoolMap view={poolMap} bind:focus /></div>
-            <div class="min-w-0 lg:col-span-5"><AccountsCard view={accounts} {focus} /></div>
+            <div class="min-w-0 lg:col-span-7"><PoolMap view={poolMap} bind:focus /></div>
+            <div class="min-w-0 lg:col-span-5"><AccountsCard view={accounts} bind:focus /></div>
           {:else}
             <div class="min-w-0 lg:col-span-12"><AccountsCard view={accounts} {focus} /></div>
           {/if}

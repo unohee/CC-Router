@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { EventEmitter, once } from "node:events";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { Response as ExpressResponse } from "express";
-import { applyOllamaEffort, createOllamaStreamTransformer, forwardToOllama, transformOllamaMessage } from "../providers/ollama/transport.js";
+import { applyOllamaEffort, createOllamaStreamTransformer, flattenServerToolBlocks, forwardToOllama, transformOllamaMessage } from "../providers/ollama/transport.js";
 
 const ev = (type: string, data: Record<string, unknown>) => `event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`;
 
@@ -124,6 +124,52 @@ describe("Ollama stream transformer", () => {
     expect(parse(out)[0].data["index"]).toBe(0);
     expect(t.completed()).toBe(false);
     expect(t.sawError()).toBe(true);
+  });
+});
+
+describe("flattenServerToolBlocks", () => {
+  const call = { type: "server_tool_use", id: "srvtoolu_1", name: "advisor", input: {} };
+  const answer = { type: "advisor_tool_result", tool_use_id: "srvtoolu_1", content: { type: "advisor_result", text: "check the size" } };
+  const clientCall = { type: "tool_use", id: "toolu_1", name: "Read", input: { p: "a" } };
+  const clientResult = { type: "tool_result", tool_use_id: "toolu_1", content: "file body" };
+  const assistant = (content: unknown[]) => ({ role: "assistant", content });
+
+  it("turns a server call and its result into text and leaves client tools alone", () => {
+    const body = { messages: [
+      { role: "user", content: "hi" },
+      assistant([call, { ...answer, cache_control: { type: "ephemeral" } }, clientCall]),
+      { role: "user", content: [clientResult] },
+    ] };
+    const before = structuredClone(body);
+
+    expect(flattenServerToolBlocks(body)["messages"]).toEqual([
+      { role: "user", content: "hi" },
+      assistant([
+        { type: "text", text: "[server tool advisor called with {}]" },
+        { type: "text", text: "[advisor_tool_result] check the size", cache_control: { type: "ephemeral" } },
+        clientCall,
+      ]),
+      { role: "user", content: [clientResult] },
+    ]);
+    // The same body goes on to the next lane, which takes the blocks as they are.
+    expect(body).toEqual(before);
+  });
+
+  it("drops the encrypted fields of a search result", () => {
+    const search = { type: "server_tool_use", id: "srvtoolu_2", name: "web_search", input: { query: "q" } };
+    const hits = { type: "web_search_tool_result", tool_use_id: "srvtoolu_2", content: [
+      { type: "web_search_result", url: "https://example.com", title: "T", encrypted_content: "opaque" },
+    ] };
+    const out = JSON.stringify(flattenServerToolBlocks({ messages: [assistant([search, hits])] }));
+
+    expect(out).toContain("https://example.com");
+    expect(out).not.toContain("opaque");
+    expect(out).not.toContain("server_tool_use");
+  });
+
+  it("returns the same object when there is nothing to rewrite", () => {
+    const body = { messages: [{ role: "user", content: "hi" }, assistant([clientCall])] };
+    expect(flattenServerToolBlocks(body)).toBe(body);
   });
 });
 

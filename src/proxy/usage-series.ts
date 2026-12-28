@@ -14,13 +14,108 @@
 import { DAY_MS, HOUR_MS, type UsageBucket } from "./usage-history.js";
 import { localDateFn, resolveTimeZone, type UsageSource } from "./usage-summary.js";
 
-export type SeriesRange = "24h" | "7d" | "30d";
+export type SeriesRange = "24h" | "7d" | "30d" | "90d";
+/**
+ * The steps per range. 90 days is the store's own retention (RETENTION_DAYS = 92) less a margin,
+ * so this range can never ask for a bucket the store has already pruned: the oldest days simply
+ * come back with `recorded: false` until a year of use has accumulated.
+ */
 export const SERIES_RANGES: Record<SeriesRange, { step: "hour" | "day"; count: number }> = {
   "24h": { step: "hour", count: 24 },
   "7d": { step: "hour", count: 168 },
   "30d": { step: "day", count: 30 },
+  "90d": { step: "day", count: 90 },
 };
 const RANKING_DAYS = 30;
+
+/** The three figures a range's steps can be read by; the page picks the one it is showing. */
+export interface StepMeans {
+  requests: number;
+  output: number;
+  total: number;
+}
+
+/**
+ * What the current spend is compared against.
+ *
+ * The comparison is deliberately independent of the range on screen: "am I spending faster than
+ * usual?" must not answer differently because the viewer picked 24 hours instead of 90 days. So the
+ * baseline is always the last 7 complete local days, and the current figure is always a per-day
+ * rate over the trailing 24 hours. Both are computed here, from the store, so the page never
+ * invents a baseline and a range shorter than the baseline can still be compared with it.
+ *
+ * The figures are kept for all three measures rather than one: the page switches between requests,
+ * output tokens and all tokens, and a request count put against a token mean would be a ratio with
+ * no meaning that still looked like an insight.
+ */
+export interface PaceBaseline {
+  /** Mean per day over the last 7 complete local days, today excluded. */
+  perDay: StepMeans;
+  /** How many of those days had recording; 0 means the baseline is empty. */
+  days: number;
+  /**
+   * Spend per day over the trailing 24 hours, with the hour in progress brought up to a whole one.
+   * A rolling rate, so it does not depend on where a calendar day happens to fall.
+   */
+  currentPerDay: StepMeans;
+}
+
+/** The baseline window. Fixed, so the answer does not move when the range does. */
+const BASELINE_DAYS = 7;
+/** The trailing window the current rate is measured over. */
+const CURRENT_DAYS = 1;
+/**
+ * An hour in progress is scaled to a whole hour by how much of it has passed. In its first minutes
+ * that scale explodes, so it is floored: the rate is understated briefly rather than invented.
+ */
+const MIN_HOUR_SHARE = 0.05;
+
+const zeroMeans = (): StepMeans => ({ requests: 0, output: 0, total: 0 });
+const bucketTotal = (b: UsageBucket): number => b.input + b.output + b.cacheRead + b.cacheCreation;
+
+/**
+ * The 7-day baseline and the trailing-24-hour rate, both per day.
+ *
+ * Days are the viewer's calendar days, as everywhere else in this module. A day that recording did
+ * not cover is left out of the divisor instead of counting as a zero: a router that started three
+ * days ago has three days of average, not seven with four of nothing.
+ */
+function paceOf(buckets: UsageBucket[], now: number, since: number | null, tz: string): PaceBaseline {
+  const dateOf = localDateFn(tz);
+  const [y, m, d] = dateOf(now).split("-").map(Number);
+  const baselineDates = new Set<string>();
+  for (let i = 1; i <= BASELINE_DAYS; i++) {
+    baselineDates.add(new Date(Date.UTC(y, m - 1, d - i)).toISOString().slice(0, 10));
+  }
+  const sinceDate = since === null ? null : dateOf(since);
+  const covered = [...baselineDates].filter(dt => sinceDate !== null && dt >= sinceDate).length;
+
+  const base = zeroMeans();
+  const current = zeroMeans();
+  const from = now - CURRENT_DAYS * DAY_MS;
+  for (const b of buckets) {
+    if (baselineDates.has(dateOf(b.hour + HOUR_MS / 2))) {
+      base.requests += b.requests;
+      base.output += b.output;
+      base.total += bucketTotal(b);
+    }
+    if (b.hour + HOUR_MS > from && b.hour <= now) {
+      const elapsed = Math.min(1, Math.max(MIN_HOUR_SHARE, (now - b.hour) / HOUR_MS));
+      const scale = 1 / elapsed;
+      current.requests += b.requests * scale;
+      current.output += b.output * scale;
+      current.total += bucketTotal(b) * scale;
+    }
+  }
+
+  const divisor = Math.max(1, covered);
+  const perDay: StepMeans = {
+    requests: base.requests / divisor,
+    output: base.output / divisor,
+    total: base.total / divisor,
+  };
+  return { perDay, days: covered, currentPerDay: current };
+}
 
 export interface SeriesInfo {
   model: string;
@@ -63,10 +158,12 @@ export interface UsageSeries {
   series: SeriesInfo[];
   points: SeriesPoint[];
   totals: RangeTotals;
+  /** What the range's own spend is compared against: the rolling means for this range. */
+  pace: PaceBaseline;
 }
 
 export function parseSeriesRange(raw: unknown): SeriesRange {
-  return raw === "7d" || raw === "30d" ? raw : "24h";
+  return raw === "7d" || raw === "30d" || raw === "90d" ? raw : "24h";
 }
 
 const keyOf = (b: { provider: string; model: string }): string => `${b.provider}\u0000${b.model}`;
@@ -187,6 +284,7 @@ export function summarizeSeries(
     series,
     points,
     totals,
+    pace: paceOf(buckets, now, src.since, zone.tz),
   };
 }
 

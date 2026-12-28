@@ -104,6 +104,20 @@ export function resetBare429Streak(account: Account): void {
   account.bare429Streak = 0;
 }
 
+/**
+ * A probe the seat answered proves its cooldown is over, whatever the 429 that
+ * set it said: the provider may have reset the window since (the stored
+ * deadline is the old window's end). Only a probe may clear it. Any other
+ * success can be a request that began before a fresh 429 and would wipe a
+ * cooldown that is real. Returns whether anything was cleared.
+ */
+export function clearCooldownsAfterProbe(account: Account): boolean {
+  const had = (account.coolingUntil ?? 0) > 0 || Object.keys(account.modelCooldowns ?? {}).length > 0;
+  account.coolingUntil = undefined;
+  account.modelCooldowns = {};
+  return had;
+}
+
 export function cooldownDeadline(account: Account, model?: string): number {
   return Math.max(account.coolingUntil ?? 0, account.modelCooldowns?.[modelLimitKey(model)] ?? 0);
 }

@@ -30,8 +30,9 @@
  * planner moves the session of the most expendable class (haiku and anything
  * marked low, then sonnet, then opus; frontier is protected by default) with
  * the largest recent spend, so one switch moves the most. Under the target it
- * brings sessions back, most important class first. A session stays where it
- * was put: its prompt cache lives there, and a switch rewrites the prefix.
+ * brings sessions back, most important class first, passing over any too busy
+ * for the room left. A session stays where it was put: its prompt cache lives
+ * there, and a switch rewrites the prefix.
  * A session the fallback could not take (too large, provider down, budget
  * spent) is held on Claude for a while instead of being moved again.
  */
@@ -75,6 +76,20 @@ export interface SharePlan {
   supply: number | null;
   demand: number | null;
   reason: string;
+}
+
+/**
+ * A seat as the planner may spend it: the operator's `weeklyLimitPercent` holds
+ * part of the week back, now and after every reset. Counting that part as
+ * supply promised quota the pool then refuses to serve. Unknown stays unknown.
+ */
+export function cappedSeat(
+  remaining: number | null, weekly: number | null, limitPercent: number,
+): Pick<PlannerSeat, "remaining" | "weekly"> {
+  const cap = Math.min(100, Math.max(0, limitPercent)) / 100;
+  if (cap === 1) return { remaining, weekly };
+  if (weekly === null) return { remaining: null, weekly: null };
+  return { remaining: remaining === null ? null : Math.max(0, remaining - weekly * (1 - cap)), weekly: weekly * cap };
 }
 
 /** Pure. See the header: min over every reset of supply-before-it over demand-until-it. */
@@ -155,19 +170,25 @@ export interface SpillPlannerConfig {
   /** ... and stops once they hold at least this much. */
   stopAbove: number;
   /** Sessions move to the fallback while Claude spends over target x (1 + band),
-   *  and back while it spends under target x (1 - band). */
+   *  and back while that keeps it under target x (1 - band). */
   band: number;
   /** At most this many sessions move per minute, either way. */
   movesPerMinute: number;
 }
 
+/**
+ * Spilling starts late on purpose. Starting at 0.95 sent sessions away while
+ * every seat was still open, spent the fallback's credit days before the wall
+ * it was for, and spilled for nothing whenever the forecast ran high. Starting
+ * at 0.7 protects frontier and the pool about as well (docs/fallback/simulation.md).
+ */
 export const DEFAULT_SPILL_PLANNER: SpillPlannerConfig = {
   enabled: false,
   enforce: false,
   protect: ["frontier"],
   horizonHours: 168,
-  startBelow: 0.95,
-  stopAbove: 0.98,
+  startBelow: 0.7,
+  stopAbove: 0.8,
   band: 0.1,
   movesPerMinute: 2,
 };
@@ -223,6 +244,8 @@ interface TrackedSession {
 const RATE_TAU_MS = 20 * MIN_MS;
 /** A session not seen for this long is forgotten. */
 const SESSION_IDLE_MS = 60 * MIN_MS;
+/** Fallback-lane sessions named in the snapshot. */
+const WAITING_SHOWN = 10;
 /** How long a session the fallback refused stays on Claude. */
 const HOLD_MS = 30 * MIN_MS;
 
@@ -243,6 +266,10 @@ export interface SpillPlannerSnapshot {
   fallbackPerHour: number;
   /** Sessions on each lane, by class. */
   sessions: Record<SpillClass, { claude: number; fallback: number }>;
+  /** The busiest sessions on the fallback lane: id prefix, class, recent spend
+   *  an hour, and whether it fits the room left on Claude. While Claude is
+   *  under target, one that does not fit is why it stays away. */
+  waiting: Array<{ session: string; cls: SpillClass; perHour: number; fits: boolean }>;
   /** Sessions moved either way since start. */
   moves: { toFallback: number; toClaude: number };
   updatedAt: number | null;
@@ -301,18 +328,29 @@ export class SpillPlanner {
         this.moveOut(s);
         claude -= decayed(s.rate, s.at, now);
       }
-    } else if (claude < this.target * (1 - band)) {
+    } else if (claude < this.returnLine()) {
       const back = live
         .filter(s => s.lane === "fallback")
         .sort((a, b) => order(b.cls) - order(a.cls) || decayed(a.rate, a.at, now) - decayed(b.rate, b.at, now));
       for (const s of back) {
         const r = decayed(s.rate, s.at, now);
-        if (budget-- <= 0 || claude + r > this.target) break;
+        if (budget <= 0) break;
+        // Too busy for the room left: pass over it, so one large session does
+        // not keep every smaller one off Claude while the target goes unused.
+        // The room ends at the band's lower edge, not at the target: filled to
+        // the target, the next busy minute sends a session straight back out.
+        if (claude + r > this.returnLine()) continue;
+        budget--;
         s.lane = "claude";
         this.moves.toClaude++;
         claude += r;
       }
     }
+  }
+
+  /** Claude spend up to which sessions are brought back; no limit while not spilling. */
+  private returnLine(): number {
+    return this.target === null ? Infinity : this.target * (1 - this.config.band);
   }
 
   private moveOut(s: TrackedSession): void {
@@ -396,6 +434,15 @@ export class SpillPlanner {
     const now = this.now();
     const sessions = Object.fromEntries(SPILL_ORDER.map(c => [c, { claude: 0, fallback: 0 }])) as SpillPlannerSnapshot["sessions"];
     for (const s of this.sessions.values()) sessions[s.cls][s.lane]++;
+    const claudePerHour = this.laneRate("claude", now);
+    const waiting = [...this.sessions]
+      .filter(([, s]) => s.lane === "fallback")
+      .map(([id, s]) => {
+        const perHour = decayed(s.rate, s.at, now);
+        return { session: id.slice(0, 8), cls: s.cls, perHour, fits: claudePerHour + perHour <= this.returnLine() };
+      })
+      .sort((a, b) => b.perHour - a.perHour)
+      .slice(0, WAITING_SHOWN);
     return {
       enabled: this.config.enabled,
       enforce: this.config.enforce,
@@ -404,9 +451,10 @@ export class SpillPlanner {
       fallbackReady: this.fallbackReady,
       plan: this.plan,
       targetPerHour: this.target,
-      claudePerHour: this.laneRate("claude", now),
+      claudePerHour,
       fallbackPerHour: this.laneRate("fallback", now),
       sessions,
+      waiting,
       moves: { ...this.moves },
       updatedAt: this.updatedAt,
     };

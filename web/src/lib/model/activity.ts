@@ -7,7 +7,7 @@ import { pct, providerName } from "./history";
 export type { SeriesRange, UsageSeries };
 export type Metric = "requests" | "output" | "total";
 
-export const RANGES: Record<SeriesRange, string> = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days" };
+export const RANGES: Record<SeriesRange, string> = { "24h": "last 24 hours", "7d": "last 7 days", "30d": "last 30 days", "90d": "last 90 days" };
 export const METRICS: Record<Metric, string> = { requests: "requests", output: "output tokens", total: "tokens" };
 export const RANGE_KEYS = Object.keys(RANGES) as SeriesRange[];
 export const METRIC_KEYS = Object.keys(METRICS) as Metric[];
@@ -28,6 +28,19 @@ export function validSeries(d: unknown, asked: SeriesRange): UsageSeries | null 
   }
   const t = s.totals as Record<string, unknown> | undefined;
   if (!t || !isNum(t.requests) || !isNum(t.output) || !isNum(t.total) || (t.cacheHitRatio !== null && !isNum(t.cacheHitRatio))) return null;
+  // The pace block is optional on the wire so an older router still renders the chart; when it is
+  // present it must be well formed, or the insight is dropped rather than guessed at.
+  const pace = s.pace as Record<string, unknown> | undefined;
+  if (pace !== undefined) {
+    const okMean = (v: unknown) => v === null || (isNum(v) && v >= 0);
+    const okMeans = (m: unknown) => {
+      if (!m || typeof m !== "object") return false;
+      const x = m as Record<string, unknown>;
+      return okMean(x.requests) && okMean(x.output) && okMean(x.total);
+    };
+    if (!pace || !okMeans(pace.perDay) || !okMeans(pace.currentPerDay)) return null;
+    if (!isNum(pace.days)) return null;
+  }
   return d as UsageSeries;
 }
 
@@ -141,7 +154,7 @@ export interface ChartGeometry {
   slot: number;
   ticks: { y: number; label: string; base: boolean }[];
   bars: Bar[];
-  xLabels: { x: number; label: string; anchor: "start" | "middle" }[];
+  xLabels: { x: number; label: string; anchor: "start" | "middle" | "end"; index: number }[];
   patterns: { id: string; color: number; size: number }[];
   aria: string;
 }
@@ -150,6 +163,8 @@ const LEFT = 46;
 const RIGHT = 4;
 const TOP = 10;
 const BOTTOM = 24;
+/** The narrowest the plot is drawn at; below this the axis labels cannot be placed. */
+const MIN_WIDTH = 260;
 const HEIGHT = 208;
 
 function barsOf(d: UsageSeries, metric: Metric, swatches: Swatch[], slot: number, plot: number, max: number): Bar[] {
@@ -176,23 +191,38 @@ function barsOf(d: UsageSeries, metric: Metric, swatches: Swatch[], slot: number
 function axisLabels(d: UsageSeries, slot: number): ChartGeometry["xLabels"] {
   const n = d.points.length;
   const labels: ChartGeometry["xLabels"] = [];
-  let lastX = -1e9;
+  let lastTo = -1e9;
   d.points.forEach((p, i) => {
     const z = zoned(p.start, d.tz);
     const want = d.step === "day" ? (n - 1 - i) % 5 === 0 : d.range === "24h" ? z.hour % 3 === 0 : z.hour === 0;
     const cx = LEFT + i * slot + slot / 2;
-    if (!want || cx - lastX < 44) return;
+    if (!want) return;
     const [, m, day] = p.date.split("-").map(Number);
     const label = d.step === "day" ? `${MONTHS[m - 1]} ${day}` : d.range === "24h" ? stepLabel(d, p, false) : `${DAYS[z.weekday]} ${z.day}`;
-    labels.push({ x: cx, label, anchor: i === 0 ? "start" : "middle" });
-    lastX = cx;
+    // The first and last labels are anchored inward: a centred label at either edge hangs past the
+    // viewBox, and the last one is where the newest data is, so it must stay readable.
+    const anchor = i === 0 ? "start" : i === n - 1 ? "end" : "middle";
+    // Collision is checked against the span the label really occupies, measured from its anchor:
+    // a centred label by half on either side, an inward-anchored one wholly to its inner side. A
+    // 12 px label is about 6.2 px per character here; the margin is a little more than a space.
+    const w = label.length * 6.2;
+    const from = anchor === "end" ? cx - w : anchor === "middle" ? cx - w / 2 : cx;
+    const to = anchor === "start" ? cx + w : anchor === "middle" ? cx + w / 2 : cx;
+    if (from < lastTo + 6) return;
+    labels.push({ x: cx, label, anchor, index: i });
+    lastTo = to;
   });
   return labels;
 }
 
 export function chartGeometry(d: UsageSeries, metric: Metric, slots: SlotMap, available: number): ChartGeometry {
   const n = d.points.length;
-  const width = Math.max(available || 720, LEFT + RIGHT + n * 4, 300);
+  // The chart takes the room it is given. It used to force a floor of 4 px per step, so 168 hours
+  // needed 672 px and a 326 px phone box got a 722 px chart scrolled to its start -- which showed
+  // the oldest two days and left the newest data, the part anyone opens the page for, off screen.
+  // A narrow box now compresses the steps instead: the bars get thin, but every range shows the
+  // same span from oldest to newest, and no range needs a sideways scroll to reach today.
+  const width = Math.max(available || 720, MIN_WIDTH);
   const plot = HEIGHT - TOP - BOTTOM;
   const slot = (width - LEFT - RIGHT) / Math.max(1, n);
   const max = niceMax(d.points.reduce((m, p) => (p.recorded ? Math.max(m, stack(p, metric)) : m), 0));
@@ -237,5 +267,67 @@ export function tableView(d: UsageSeries, metric: Metric) {
       label: stepLabel(d, p, true),
       cells: p.recorded ? [...p[metric].map(v => num(v)), num(stack(p, metric))] : null,
     })),
+  };
+}
+
+/**
+ * How the current spend compares with the range's own rolling average.
+ *
+ * The comparison is deliberately made against the average of the same range: "faster than usual"
+ * only means something relative to what "usual" is over the window being looked at. A 24-hour range
+ * is compared with the mean of its 24 hours, a 90-day range with the mean of its days.
+ *
+ * Nothing is reported when the baseline is missing or zero, or when there is no current step to
+ * compare: "no reading" is a state here too, never a 0% that would read as "exactly on average".
+ */
+export interface PaceInsight {
+  /** Spend per day now, and the 7-day mean it is compared with, both per day. */
+  now: number;
+  mean: number;
+  /** now / mean - 1, so +0.4 is 40% faster than the last 7 days. */
+  ratio: number;
+  tone: "ok" | "watch" | "problem";
+  /** One line, in the page's own words. */
+  text: string;
+  /** The comparison's own caveat, for a tooltip. */
+  title: string;
+}
+
+/**
+ * How far off the usual rate before it is worth a colour: under this the day is called steady,
+ * which is the honest reading of noise day to day.
+ */
+const PACE_QUIET = 0.15;
+const PACE_LOUD = 0.5;
+
+/**
+ * The current rate against the last 7 days.
+ *
+ * Both figures come from the router and neither depends on the range on screen: the baseline is
+ * the last 7 complete days and the current rate is the trailing 24 hours, so switching range
+ * changes what is drawn but never the verdict. Comparing a range-dependent figure with a
+ * range-dependent mean used to make the same moment read "on pace" at 30 days and "faster" at 90.
+ *
+ * The figure compared is the one on screen -- requests against a request rate, tokens against a
+ * token rate -- because a request count against a token mean is a ratio with no meaning that would
+ * still look like an insight.
+ */
+export function paceInsight(d: UsageSeries, metric: Metric): PaceInsight | null {
+  const pace = d.pace;
+  if (!pace || pace.days <= 0) return null;
+  const mean = pace.perDay[metric];
+  const now = pace.currentPerDay[metric];
+  if (!isNum(mean) || !isNum(now) || mean <= 0) return null;
+
+  const ratio = now / mean - 1;
+  const tone = Math.abs(ratio) < PACE_QUIET ? "ok" : Math.abs(ratio) < PACE_LOUD ? "watch" : "problem";
+  const pctOff = Math.round(Math.abs(ratio) * 100);
+  const text = Math.abs(ratio) < PACE_QUIET
+    ? `On pace: ${num(now)} ${METRICS[metric]}/day, within ${Math.round(PACE_QUIET * 100)}% of the last 7 days (${num(mean)}/day).`
+    : `${pctOff}% ${ratio >= 0 ? "faster" : "slower"} than the last 7 days: ${num(now)} ${METRICS[metric]}/day against ${num(mean)}/day.`;
+
+  return {
+    now, mean, ratio, tone, text,
+    title: `The baseline is the mean of the last ${pace.days} complete ${pace.days === 1 ? "day" : "days"} (today excluded); the current rate is the trailing 24 hours, with the hour in progress scaled to a whole one. Neither changes with the range on screen.`,
   };
 }

@@ -8,6 +8,7 @@ import {
   type HealthView,
   type OllamaView,
   type OpenGatewayView,
+  type OpenRouterView,
   type PerfView,
 } from "./health";
 import { errMark } from "./lasthour";
@@ -52,7 +53,7 @@ export interface CreditMeter {
 
 export interface FallbackRow {
   kind: "fallback";
-  key: "opengateway" | "ollama";
+  key: "opengateway" | "ollama" | "openrouter";
   id: string;
   provider: string;
   status: Mark;
@@ -180,6 +181,48 @@ function fallbackState(exhausted: boolean, f: { serving?: boolean; ready?: boole
   return f.ready ? { tone: "ok", glyph: "✓", text } : { tone: "watch", glyph: "▲", text };
 }
 
+function openRouterRow(f: OpenRouterView, ctx: Ctx): FallbackRow {
+  const c = f.credits;
+  const known = !!c && c.status === "known" && isNum(c.availableUsd);
+  // The router closes the lane at its reserve and reports credits-exhausted;
+  // the figure is shown either way so the reason is visible.
+  const empty = f.inactiveReason === "credits-exhausted";
+  const notes: Note[] = [];
+  if (f.providers && f.providers.length > 0) notes.push({ text: `providers: ${f.providers.join(" → ")}` });
+  if (f.lastProvider) notes.push({ text: `last served by ${f.lastProvider}` });
+  if (isNum(f.pinnedSessions) && f.pinnedSessions > 0) {
+    notes.push({ text: `${f.pinnedSessions} session${f.pinnedSessions === 1 ? "" : "s"} pinned` });
+  }
+  notes.push({ text: "Sonnet and Haiku only" });
+  if (known) {
+    if (isNum(c!.accountRemainingUsd) && isNum(c!.keyRemainingUsd) && c!.keyRemainingUsd < c!.accountRemainingUsd) {
+      notes.push({ text: `key limit ${usd(c!.keyRemainingUsd)} (account ${usd(c!.accountRemainingUsd)})` });
+    }
+    if (c!.checkedAt) notes.push({ text: `checked ${ago(c!.checkedAt, ctx.now)}` });
+  } else if (c) {
+    notes.push({ text: "balance unavailable" });
+    if (c.reason) notes.push({ text: c.reason });
+  }
+  const pinned = f.lastProvider ? `pinned to ${f.lastProvider}` : "no provider pinned yet";
+  return {
+    kind: "fallback",
+    key: "openrouter",
+    id: "OpenRouter",
+    provider: f.model || "fallback",
+    status: fallbackState(empty, f),
+    creditLabel: "Low-cost lane",
+    headline: known ? `${usd(c!.availableUsd as number)} remaining` : null,
+    meter: null,
+    meterText: known ? `${usd(c!.availableUsd as number)} remaining · ${pinned}` : pinned,
+    notes,
+    requests: num(f.requests),
+    errors: num(f.errors),
+    lastHour: lastHourView(ctx.perf, "openrouter"),
+    lastUsed: ago(f.lastServedAt, ctx.now),
+    auth: f.keyPresent ? "API key set" : "API key missing",
+  };
+}
+
 function openGatewayRow(f: OpenGatewayView, ctx: Ctx): FallbackRow {
   const c = f.credits;
   const known = !!c && c.status === "known" && isNum(c.balanceUsd);
@@ -274,6 +317,7 @@ export function accountsView(h: HealthView, sev: PoolSeverity | null, perf: Perf
   const accounts = Array.isArray(h.accounts) ? h.accounts : [];
   const rows: AccountRow[] = accounts.map(a => seatRow(h, a, ctx));
   if (h.opengatewayFallback) rows.push(openGatewayRow(h.opengatewayFallback, ctx));
+  if (h.openrouterFallback) rows.push(openRouterRow(h.openrouterFallback, ctx));
   const ollamaOn = !!h.ollamaFallback && h.ollamaFallback.enabled === true;
   if (ollamaOn) rows.push(ollamaRow(h.ollamaFallback as OllamaView, ctx));
   const okCount = rows.filter(r => r.kind === "seat" && r.status.tone === "ok").length;

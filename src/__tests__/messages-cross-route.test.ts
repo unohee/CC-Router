@@ -2,7 +2,8 @@ import { describe, expect, it, vi } from "vitest";
 import { createServer } from "http";
 import express from "express";
 import { ReadableStream } from "stream/web";
-import { mountMessagesCrossProviderRoute } from "../proxy/messages-cross-route.js";
+import { mountMessagesCrossProviderRoute, PROBE_ACCOUNT_HEADER } from "../proxy/messages-cross-route.js";
+import { resolveOpenRouterFallbackConfig } from "../providers/ollama/fallback-policy.js";
 import type { OpenAIResponsesRequest } from "../protocol/openai-responses-types.js";
 import type { SessionTarget } from "../proxy/session-router.js";
 
@@ -2064,6 +2065,277 @@ describe("mountMessagesCrossProviderRoute", () => {
         expect(res.status).toBe(200);
         expect(onFallback).not.toHaveBeenCalled();
       });
+    });
+    it("hands a planned spill to OpenGateway when Ollama does not answer", async () => {
+      // The chain's last provider must know the planner's lane: with Ollama's
+      // credit spent (or its own 429), a planned spill that fell through to
+      // OpenGateway used to judge "anthropic-available" and drop back onto the
+      // pool the planner was sparing.
+      const app = express();
+      let ogModel: string | undefined;
+      const served: unknown[] = [];
+      mountMessagesCrossProviderRoute(app, {
+        onOpenGatewayFallback: info => { served.push({ spill: info.spill, spillCause: info.spillCause }); },
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => true,
+        getOpenAIAccount: () => null,
+        ollamaFallback: {
+          config: {
+            baseUrl: "http://ollama.invalid", apiKeyEnv: "K", minWaitSeconds: 0, model: "glm:cloud",
+            tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+          },
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          // Ollama refuses: the chain then asks OpenGateway.
+          fetchImpl: (async () => {
+            throw new Error("ollama down");
+          }) as unknown as typeof fetch,
+          plannedSpill: () => true,
+        },
+        opengatewayFallback: {
+          config: {
+            baseUrl: "http://og.invalid", apiKeyEnv: "K", minWaitSeconds: 0, model: "og-model",
+            tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+          },
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          // Also a planner lane, as server.ts now wires it.
+          plannedSpill: () => true,
+          fetchImpl: (async (_url: string, init: { body?: string }) => {
+            ogModel = JSON.parse(String(init.body ?? "{}")).model;
+            return new Response(JSON.stringify({
+              id: "og1", type: "message", role: "assistant", model: "og-model",
+              content: [{ type: "text", text: "from opengateway" }],
+              stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+            }), { status: 200, headers: { "content-type": "application/json" } });
+          }) as unknown as typeof fetch,
+        },
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-claude-code-session-id": "sess-spill-og" },
+          body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+        });
+        // The client's own model name is echoed back; what proves OpenGateway
+        // answered is the text, and that the Anthropic middleware never ran.
+        expect(await res.json()).toMatchObject({ content: [{ type: "text", text: "from opengateway" }] });
+      });
+      expect(ogModel).toBe("og-model");
+      // The log line's reason comes from here: a planned spill, not a blocked pool.
+      expect(served).toEqual([{ spill: true, spillCause: "planner" }]);
+    });
+
+    it("sends server tool blocks to Ollama as text and to OpenGateway untouched", async () => {
+      const app = express();
+      const sent: Record<string, string[]> = {};
+      const lane = (name: string, answer: () => Response) => ({
+        config: {
+          baseUrl: `http://${name}.invalid`, apiKeyEnv: "K", minWaitSeconds: 0, model: `${name}-model`,
+          tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+        },
+        poolWaitSeconds: () => 3600,
+        apiKey: () => "k",
+        timeoutMs: 1_000,
+        fetchImpl: (async (_url: string, init: { body?: string }) => {
+          sent[name] = JSON.parse(String(init.body)).messages[1].content.map((b: { type: string }) => b.type);
+          return answer();
+        }) as unknown as typeof fetch,
+      });
+      mountMessagesCrossProviderRoute(app, {
+        hasAvailableAnthropicAccount: () => false,
+        getOpenAIAccount: () => null,
+        ollamaFallback: lane("ollama", () => new Response("Internal Server Error", { status: 500 })),
+        opengatewayFallback: lane("og", () => new Response(JSON.stringify({
+          id: "og1", type: "message", role: "assistant", model: "og-model",
+          content: [{ type: "text", text: "from opengateway" }],
+          stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+        }), { status: 200, headers: { "content-type": "application/json" } })),
+      });
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 16, messages: [
+            { role: "user", content: "hi" },
+            { role: "assistant", content: [
+              { type: "server_tool_use", id: "srvtoolu_1", name: "advisor", input: {} },
+              { type: "advisor_tool_result", tool_use_id: "srvtoolu_1", content: { type: "advisor_result", text: "fine" } },
+            ] },
+            { role: "user", content: "go on" },
+          ] }),
+        });
+        expect(res.status).toBe(200);
+      });
+      expect(sent).toEqual({ ollama: ["text", "text"], og: ["server_tool_use", "advisor_tool_result"] });
+    });
+
+    it("answers a planned Sonnet spill from OpenRouter and pins the provider per session", async () => {
+      // The lane's value rests on the provider pin: a fresh provider each turn
+      // re-bills the whole prompt prefix, which measured 8x the cost of one
+      // that keeps the cache. The first answer must also teach the pin which
+      // provider served, so the next request asks for that one first.
+      const app = express();
+      const bodies: Array<Record<string, unknown>> = [];
+      const served: Array<{ sessionId?: string; provider?: string }> = [];
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => true,
+        getOpenAIAccount: () => null,
+        openrouterFallback: {
+          config: {
+            baseUrl: "http://or.invalid", apiKeyEnv: "K", minWaitSeconds: 0,
+            model: "deepseek/deepseek-v4.1-flash-1214",
+            tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false,
+            autoTierMap: false, spill: null,
+          },
+          providers: ["Fireworks", "ModelRun"],
+          allowFallbacks: true,
+          providerFor: sessionId => (sessionId === "sess-or" ? "ModelRun" : null),
+          onServed: (sessionId, provider) => served.push({ sessionId, provider }),
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          plannedSpill: () => true,
+          fetchImpl: (async (_url: string, init: { body?: string }) => {
+            bodies.push(JSON.parse(String(init.body ?? "{}")));
+            const body = bodies[bodies.length - 1];
+            return new Response(JSON.stringify({
+              id: "or1", type: "message", role: "assistant", model: String(body["model"]),
+              provider: "ModelRun",
+              content: [{ type: "text", text: "from openrouter" }],
+              stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+            }), { status: 200, headers: { "content-type": "application/json" } });
+          }) as unknown as typeof fetch,
+        },
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-claude-code-session-id": "sess-or" },
+          body: JSON.stringify({ model: "claude-sonnet-5-5", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+        });
+        expect(await res.json()).toMatchObject({ content: [{ type: "text", text: "from openrouter" }] });
+      });
+
+      // The pinned provider leads the order; the configured backups follow it
+      // but are not repeated.
+      expect(bodies[0]["provider"]).toEqual({ order: ["ModelRun", "Fireworks"], allow_fallbacks: true });
+      expect(bodies[0]["model"]).toBe("deepseek/deepseek-v4.1-flash-1214");
+      expect(served).toEqual([{ sessionId: "sess-or", provider: "ModelRun" }]);
+    });
+
+    it("never sends an Opus request to the OpenRouter lane", async () => {
+      const app = express();
+      const fetchImpl = vi.fn();
+      // The resolver is what keeps Opus off the lane; build the route config
+      // the way server.ts does, so this test covers the real path.
+      const resolved = resolveOpenRouterFallbackConfig({
+        enabled: true, model: "cheap", tierMap: { opus: "cheap-opus" },
+      })!;
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: true,
+        hasAvailableAnthropicAccount: () => true,
+        getOpenAIAccount: () => null,
+        openrouterFallback: {
+          config: resolved,
+          providers: ["Fireworks"],
+          allowFallbacks: true,
+          poolWaitSeconds: () => 0,
+          apiKey: () => "k",
+          timeoutMs: 1_000,
+          plannedSpill: () => true,
+          fetchImpl: fetchImpl as unknown as typeof fetch,
+        },
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (baseUrl) => {
+        const res = await fetch(`${baseUrl}/v1/messages`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-claude-code-session-id": "sess-opus" },
+          body: JSON.stringify({ model: "claude-opus-5-5", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }),
+        });
+        expect(await res.json()).toEqual({ servedBy: "anthropic" });
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("quota probe", () => {
+    async function withServer(app: express.Express, fn: (url: string) => Promise<void>) {
+      const server = createServer(app);
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("server did not bind to a TCP port");
+      try {
+        await fn(`http://127.0.0.1:${address.port}`);
+      } finally {
+        await new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve()));
+      }
+    }
+    const post = (url: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
+      fetch(`${url}/v1/messages`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify(body),
+      });
+    const blockedOllama = (fetchImpl: unknown) => ({
+      config: {
+        baseUrl: "http://ollama.invalid", apiKeyEnv: "K", minWaitSeconds: 0, model: "glm:cloud",
+        tierMap: {}, tierEffort: {}, contextTokens: 1_600_000, keyRequired: false, autoTierMap: false, spill: null,
+      },
+      poolWaitSeconds: () => 7200,
+      apiKey: () => "k",
+      timeoutMs: 1_000,
+      fetchImpl: fetchImpl as typeof fetch,
+    });
+
+    it("reaches the named seat instead of the fallback, so a blocked pool can be probed", async () => {
+      const app = express();
+      const fetchImpl = vi.fn();
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: false,
+        hasAvailableAnthropicAccount: () => false,
+        getOpenAIAccount: () => null,
+        ollamaFallback: blockedOllama(fetchImpl),
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (url) => {
+        const res = await post(url, {
+          model: "claude-haiku-5-5", max_tokens: 1, messages: [{ role: "user", content: "hi" }],
+        }, { [PROBE_ACCOUNT_HEADER]: "rigel" });
+        expect(await res.json()).toEqual({ servedBy: "anthropic" });
+      });
+      expect(fetchImpl).not.toHaveBeenCalled();
+    });
+
+    it("still falls back for an ordinary request to the same blocked pool", async () => {
+      const app = express();
+      const fetchImpl = vi.fn(async () => new Response(JSON.stringify({
+        id: "m", type: "message", role: "assistant", model: "glm:cloud", content: [{ type: "text", text: "ok" }],
+        stop_reason: "end_turn", usage: { input_tokens: 1, output_tokens: 1 },
+      }), { status: 200, headers: { "content-type": "application/json" } }));
+      mountMessagesCrossProviderRoute(app, {
+        crossProviderFallback: false,
+        hasAvailableAnthropicAccount: () => false,
+        getOpenAIAccount: () => null,
+        ollamaFallback: blockedOllama(fetchImpl),
+      });
+      app.use((_req, res) => res.status(200).json({ servedBy: "anthropic" }));
+
+      await withServer(app, async (url) => {
+        await post(url, { model: "claude-haiku-5-5", max_tokens: 1, messages: [{ role: "user", content: "hi" }] });
+      });
+      expect(fetchImpl).toHaveBeenCalled();
     });
   });
 

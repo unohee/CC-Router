@@ -191,11 +191,12 @@ tabular figures — the register of a weather service's printed bulletins, not o
 
 - Page max width 1440 px, 16 px gutters on phone, 24 px from 768 px.
 - **First viewport (desktop):** top bar → full-width verdict strip → two columns, **Pool map** (7/12)
-  beside **Seats** (5/12). Below: Activity, Daily tokens, Models / Details, Incidents, Last hour,
+  beside **Accounts** (5/12, the same card height as the map). Below: Activity, Daily tokens, Models / Details, Incidents, Last hour,
   Recent activity, Diagnostics (collapsed). The order is the legacy page's, kept: verdict first,
   diagnostics last.
-- **Container queries**, not one 720 px breakpoint: the Seats block switches from table to cards by its
-  own width, so the 900–1300 px band that broke the legacy table (audit F-05) gets the compact form.
+- **One row per account at every width.** The Accounts card is a list, not a table: the column is 5/12
+  of a 1440 px page, so a seven-column table cannot fit there at any viewport, and a width-switched
+  table branch is dead code. Facts wrap into a single labelled line per row instead.
 - **Phone:** strip, then the pool map as one row of station glyphs with same-state seats grouped
   ("4 seats over 7-day cap"), then seat cards with serving seats first (audit F-07).
 - Targets: 44 px on coarse pointers, 32 px minimum otherwise (audit F-06).
@@ -214,13 +215,15 @@ crisp at any zoom.
 ## Components
 
 All from shadcn-svelte (copied into `web/src/lib/components/ui/` by its CLI), themed only through the
-CSS variables above: Card, Table, Badge, Button, Toggle Group (range and measure), Select, Checkbox,
-Collapsible (Diagnostics, log row detail), Tooltip, Alert (router unreachable), Separator, Chart
-(LayerChart) for the activity chart.
+CSS variables above: Card, Table (Last hour, Outcomes), Badge, Button, Select and checkbox
+(activity filters, Recent activity), Collapsible (Diagnostics, log row detail, Activity as table),
+Popover (the "why" notes on a quota window), Separator. The segments are a plain button group
+(state in `aria-pressed`), and the activity chart is authored SVG — neither a toggle-group nor a chart library
+is loaded.
 
 ### Buttons
-Segments for range (24h / 7d / 30d) and measure (Requests / Output tokens / All tokens): a Toggle Group
-with ink fill on the active item. Text buttons ("Show as table", "Show all 50") are ghost buttons.
+Segments for range (24h / 7d / 30d / 90d) and measure (Requests / Output tokens / All tokens): a button
+group with ink fill on the active item, `aria-pressed` carrying the state. Text buttons ("Show as table", "Show all 50") are ghost buttons.
 
 ### Cards / Containers
 One card per job, a title row with a right-aligned summary in ink-2. No nested cards.
@@ -243,7 +246,7 @@ An SVG synoptic sheet. The **router** sits at the left as a single filled node i
 Each **seat** is a **station model**:
 - the inner circle's fill, read like sky cover, is the 7-day window's utilization — drawn as a
   **continuous** sweep, not snapped to eighths, so the router's cut-offs (e.g. 90%) are never blurred;
-  the exact percentage is always printed beside the glyph and in the Seats table;
+  the exact percentage is always printed beside the glyph and in the Accounts row;
 - an outer arc around it is the 5-hour window;
 - a barb on the flow side carries last-hour requests (one short barb per step of a scale shown in the
   legend);
@@ -251,16 +254,30 @@ Each **seat** is a **station model**:
 - **no reading** draws the station's missing-observation mark: a hatched circle, never an empty one.
 
 Flow lines run from the router to each seat, stroke width by last-hour requests (zero traffic = a
-hairline). Stations are placed in placement-rank order, the same order as the Seats table. Focusing a
-station (keyboard or pointer) highlights its row in the table and dims the rest. Under
+hairline). Stations are placed in placement-rank order, the same order as the Accounts rows. The sheet is
+measured against the card it is drawn in — which the grid stretches to the Accounts card's height —
+and its station pitch spreads to fill that height (up to 2.4x the natural pitch), so the drawing and
+the list are one object rather than a short picture beside a tall column. Focusing a station
+(keyboard or pointer) lights its own flow line and dims the rest; focusing an account row does the
+same to the map, so the seat can be traced in either direction. Under
 `prefers-reduced-motion` there are no pulses or transitions; otherwise a request in the last poll sends
-one pulse along its flow line (≤ 600 ms, opacity and offset only). Under forced-colors every stroke
-uses `CanvasText`, fills become hatches, and state is carried by the badge text. The map has a text
-equivalent: the Seats table, linked by `aria-describedby`.
+one pulse along its flow line (≤ 600 ms, opacity and offset only). The stations also arrive in rank
+order after the sheet is laid out (260 ms, 45 ms apart), the one authored entrance on the page. Under
+forced-colors every stroke uses `CanvasText`, fills become hatches, and state is carried by the badge
+text. The map has a text equivalent: the Accounts list, linked by `aria-describedby`.
 
-### Sparklines
-Per-seat last-hour request sparkline in the Seats table: 1 px ink-2 stroke, no axes, the latest point
-marked; hidden on phone cards.
+### Pace line
+Under the range totals: one line comparing the current rate with the last 7 days. Both figures come
+from the router, and neither depends on the range on screen — the baseline is the mean of the last 7
+complete local days (today excluded, and divided by only the days recording covered), and the current
+rate is the trailing 24 hours with the hour in progress scaled by the share of it that has passed.
+"12% faster than the last 7 days: 3.3K requests/day against 2.9K/day."
+
+The comparison is fixed on purpose. A range-dependent mean made the same moment read "on pace" at 30
+days and "faster" at 90, and a 90-day mean carried the router's early low-use days. The figure
+compared follows the measure on screen: requests against a request rate, tokens against a token
+rate. Within 15% is drawn quiet; 15–50% ochre; past that red. With no covered baseline day the line
+is not shown at all.
 
 ## Do's and Don'ts
 

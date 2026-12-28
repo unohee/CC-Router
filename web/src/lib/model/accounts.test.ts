@@ -236,6 +236,49 @@ describe("accounts table", () => {
     expect(og({ status: "known", balanceUsd: 0 }).status).toMatchObject({ tone: "problem", text: "credits exhausted" });
     expect(og({ status: "unknown", reason: "HTTP 500" })).toMatchObject({ headline: null, meterText: "balance unavailable" });
   });
+
+  it("shows OpenRouter's lane with its provider order and pin", () => {
+    const or = (over: Record<string, unknown> = {}) => fallback(view(health([], {
+      openrouterFallback: {
+        model: "deepseek/deepseek-v4.1-flash-1214", ready: true, keyPresent: true,
+        providers: ["Fireworks", "ModelRun"], pinnedSessions: 3, lastProvider: "Fireworks", ...over,
+      },
+    })).rows[0]);
+    const row = or();
+    expect(row).toMatchObject({ id: "OpenRouter", provider: "deepseek/deepseek-v4.1-flash-1214", status: { text: "ready" } });
+    expect(row.meterText).toBe("pinned to Fireworks");
+    const notes = (row.notes ?? []).map(n => n.text);
+    expect(notes).toContain("providers: Fireworks → ModelRun");
+    expect(notes).toContain("3 sessions pinned");
+    expect(notes).toContain("Sonnet and Haiku only");
+    // No pin yet is a normal first-run state, not an error.
+    expect(or({ lastProvider: null, pinnedSessions: 0 }).meterText).toBe("no provider pinned yet");
+    expect(or({ keyPresent: false }).status.text).toBe("ready");
+  });
+});
+
+describe("OpenRouter lane credits", () => {
+  const or = (over: Record<string, unknown>) => fallback(view(health([], {
+    openrouterFallback: { model: "deepseek/x", ready: true, keyPresent: true, lastProvider: "Fireworks", ...over },
+  })).rows[0]);
+
+  it("shows what the lane can spend, and the key limit when it is the smaller figure", () => {
+    const row = or({ credits: { status: "known", availableUsd: 5, accountRemainingUsd: 20.9, keyRemainingUsd: 5, checkedAt: Date.now() - 60_000 } });
+    expect(row).toMatchObject({ headline: "$5.00 remaining", status: { text: "ready" } });
+    expect((row.notes ?? []).map(n => n.text)).toContain("key limit $5.00 (account $20.90)");
+  });
+
+  it("marks the lane exhausted when the router closed it on credit", () => {
+    const row = or({ ready: false, inactiveReason: "credits-exhausted", credits: { status: "known", availableUsd: 0.3 } });
+    expect(row.status).toMatchObject({ tone: "problem", text: "credits exhausted" });
+    expect(row.headline).toBe("$0.30 remaining");
+  });
+
+  it("says the balance is unavailable without closing the lane", () => {
+    const row = or({ credits: { status: "unavailable", reason: "HTTP 500" } });
+    expect(row).toMatchObject({ headline: null, status: { text: "ready" } });
+    expect((row.notes ?? []).map(n => n.text)).toContain("balance unavailable");
+  });
 });
 
 describe("weekly windows and old readings", () => {
